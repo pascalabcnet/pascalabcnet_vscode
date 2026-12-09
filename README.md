@@ -215,7 +215,7 @@ scripts\build-server.cmd
 scripts\build-vsix.cmd
 ```
 
-The package filename is derived from the extension name and version, for example `multitarget-pascalabc-net-0.6.0.vsix`. Generated files under `bin/`, `out/`, and `.build/` are intentionally not committed. Reproducing a package requires the pinned PascalABC.NET sources and the documented build environment.
+The package filename is derived from the extension name and version, for example `multitarget-pascalabc-net-0.6.1.vsix`. Generated files under `bin/`, `out/`, and `.build/` are intentionally not committed. Reproducing a package requires the pinned PascalABC.NET sources and the documented build environment.
 
 ### Full line completion plugin in the package
 
@@ -239,7 +239,7 @@ both targets and never follows the remote branch automatically.
 To install it locally:
 
 ```powershell
-code --install-extension .\multitarget-pascalabc-net-0.6.0.vsix
+code --install-extension .\multitarget-pascalabc-net-0.6.1.vsix
 ```
 
 ## Commands

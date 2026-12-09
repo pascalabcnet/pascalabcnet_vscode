@@ -2,6 +2,11 @@
 
 All notable changes to the PascalABC.NET extension are documented in this file.
 
+## 0.6.1
+
+- Updated the bundled PascalABC.NET backend to 4.2.0.3983.
+- New PascalABC.NET files use two-space indentation by default.
+
 ## 0.6.0 — Unified Backend, Navigation and NuGet — 2026-11-04
 
 ### Changed

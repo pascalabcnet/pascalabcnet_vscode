@@ -2,7 +2,7 @@
   "name": "multitarget-pascalabc-net",
   "displayName": "Multitarget PascalABC.NET",
   "description": "PascalABC.NET language support, IntelliSense, compilation, and execution for Visual Studio Code by the PascalABC.NET Team",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "publisher": "pascalabcnet",
   "preview": true,
   "icon": "images/pascalabc-net.png",
@@ -34,6 +34,8 @@
   "contributes": {
     "configurationDefaults": {
       "[pascalabc]": {
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true,
         "editor.inlineSuggest.enabled": true,
         "editor.quickSuggestions": false
       },
