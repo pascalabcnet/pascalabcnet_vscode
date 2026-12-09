@@ -178,21 +178,22 @@ or close the Extension Development Host, and then rerun this script.
 function Copy-PascalLibraryArtifacts {
     param(
         [string]$SourceRoot,
-        [string]$DestinationRoot
+        [string]$DestinationRoot,
+        [ValidateSet('.pas', '.pcu')][string]$Extension
     )
 
     Assert-DirectoryExists $SourceRoot
-    New-Item -ItemType Directory -Path $DestinationRoot | Out-Null
+    New-Item -ItemType Directory -Path $DestinationRoot -Force | Out-Null
 
     $sourcePrefix = [System.IO.Path]::GetFullPath($SourceRoot).TrimEnd('\') + '\'
     $sourceFiles = @(Get-ChildItem -LiteralPath $SourceRoot -Recurse -File |
         Where-Object {
-            $_.Extension -in @('.pas', '.pcu') -and
+            $_.Extension -eq $Extension -and
             $_.BaseName -notin $excludedStandardModules
         })
 
     if ($sourceFiles.Count -eq 0) {
-        throw "No Pascal library artifacts were found in: $SourceRoot"
+        throw "No $Extension library files were found in: $SourceRoot"
     }
 
     foreach ($sourceFile in $sourceFiles) {
@@ -207,13 +208,7 @@ function Copy-PascalLibraryArtifacts {
         Copy-Item -LiteralPath $sourceFile.FullName -Destination $targetPath
     }
 
-    $pasCount = @($sourceFiles | Where-Object Extension -ieq '.pas').Count
-    $pcuCount = @($sourceFiles | Where-Object Extension -ieq '.pcu').Count
-    if ($pcuCount -eq 0) {
-        throw "No compiled Pascal units were found in: $SourceRoot"
-    }
-
-    Write-Host "Copied $pasCount Pascal sources and $pcuCount compiled units."
+    Write-Host "Copied $($sourceFiles.Count) $Extension library files."
 }
 
 function Copy-LanguageResources {
@@ -613,7 +608,9 @@ Copy-HostOutput $legacyHostBuildRoot $legacyRuntimeRoot `
 
 $legacyLibRoot = Join-Path $legacyRuntimeRoot 'Lib'
 Copy-PascalLibraryArtifacts (Join-Path $pascalABCRuntimeRoot 'Lib') `
-    $legacyLibRoot
+    $legacyLibRoot -Extension '.pcu'
+Copy-PascalLibraryArtifacts (Join-Path $PascalABCSourcePath 'LibSource') `
+    $legacyLibRoot -Extension '.pas'
 Copy-RequiredFile (Join-Path $pascalABCRuntimeRoot 'Lib\turtle.png') `
     $legacyLibRoot
 Copy-LanguageResources (Join-Path $pascalABCRuntimeRoot 'Lng') `
