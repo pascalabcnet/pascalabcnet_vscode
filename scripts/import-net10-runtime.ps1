@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$RuntimePath,
     [Parameter(Mandatory)][string]$Destination,
-    [string]$ManifestSha256 = ''
+    [string]$ManifestSha256 = '',
+    [switch]$UseSharedLibrarySources
 )
 
 Set-StrictMode -Version Latest
@@ -74,7 +75,21 @@ foreach ($file in @($manifest.files)) {
 foreach ($name in @('PABCSystem', 'PABCExtensions', '__RunMode', '__RedirectIOMode')) {
     if (-not $listed.ContainsKey("Lib/$name.pcu")) { throw "Prepared standard PCU missing: $name" }
 }
-foreach ($file in $files) {
+$packagedFiles = @(foreach ($file in $files) {
+    if ($UseSharedLibrarySources -and $file.path -match '^(?:Lib|LibSource)/(.+\.(?:pas|pys|vb))$') {
+        $relative = $Matches[1]
+        $sharedRoot = Join-Path (Split-Path -Parent $target) 'LibSource'
+        $sharedPath = Join-Path $sharedRoot "Targets/net10/$relative"
+        if (-not (Test-Path -LiteralPath $sharedPath -PathType Leaf)) {
+            $sharedPath = Join-Path $sharedRoot $relative
+        }
+        if (-not (Test-Path -LiteralPath $sharedPath -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $sharedPath -Algorithm SHA256).Hash -ne $file.sha256) {
+            throw "Shared source differs from the prepared .NET 10 runtime: $relative"
+        }
+        continue
+    }
+
     $inputPath = Join-Path $source $file.path
     $outputPath = Join-Path $target $file.path
     New-Item -ItemType Directory -Path (Split-Path -Parent $outputPath) -Force | Out-Null
@@ -82,10 +97,22 @@ foreach ($file in $files) {
     if ((Get-FileHash -LiteralPath $outputPath -Algorithm SHA256).Hash -ne $file.sha256) {
         throw "Runtime changed while copying: $($file.path)"
     }
+    $file
+})
+if ($UseSharedLibrarySources) {
+    $configurationPath = Join-Path $target 'LibraryPaths.ini'
+    if ($listed.ContainsKey('LibraryPaths.ini')) {
+        throw 'The source kit already declares LibraryPaths.ini.'
+    }
+    [IO.File]::WriteAllLines($configurationPath, @('SourceDirectory=../LibSource', 'NavigationSourcesOnly=true'))
+    $packagedFiles += [ordered]@{
+        path = 'LibraryPaths.ini'
+        sha256 = (Get-FileHash -LiteralPath $configurationPath -Algorithm SHA256).Hash
+    }
 }
 [ordered]@{
     configuration = $manifest.configuration
     sourceManifestSha256 = $sourceHash
-    files = @($files.ToArray())
+    files = $packagedFiles
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $target 'net10-runtime.manifest.json') -Encoding UTF8
-Write-Host "Imported unified .NET 10 kit: $($files.Count) files; source manifest SHA-256 $sourceHash"
+Write-Host "Imported unified .NET 10 kit: $($packagedFiles.Count) files; source manifest SHA-256 $sourceHash"

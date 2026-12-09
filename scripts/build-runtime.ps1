@@ -179,7 +179,8 @@ function Copy-PascalLibraryArtifacts {
     param(
         [string]$SourceRoot,
         [string]$DestinationRoot,
-        [ValidateSet('.pas', '.pcu')][string]$Extension
+        [ValidateSet('.pas', '.pys', '.vb', '.pcu')][string[]]$Extensions,
+        [switch]$SharedSources
     )
 
     Assert-DirectoryExists $SourceRoot
@@ -188,12 +189,12 @@ function Copy-PascalLibraryArtifacts {
     $sourcePrefix = [System.IO.Path]::GetFullPath($SourceRoot).TrimEnd('\') + '\'
     $sourceFiles = @(Get-ChildItem -LiteralPath $SourceRoot -Recurse -File |
         Where-Object {
-            $_.Extension -eq $Extension -and
-            $_.BaseName -notin $excludedStandardModules
+            $_.Extension -in $Extensions -and
+            ($SharedSources -or $_.BaseName -notin $excludedStandardModules)
         })
 
     if ($sourceFiles.Count -eq 0) {
-        throw "No $Extension library files were found in: $SourceRoot"
+        throw "No library files ($($Extensions -join ', ')) were found in: $SourceRoot"
     }
 
     foreach ($sourceFile in $sourceFiles) {
@@ -208,7 +209,7 @@ function Copy-PascalLibraryArtifacts {
         Copy-Item -LiteralPath $sourceFile.FullName -Destination $targetPath
     }
 
-    Write-Host "Copied $($sourceFiles.Count) $Extension library files."
+    Write-Host "Copied $($sourceFiles.Count) library files ($($Extensions -join ', '))."
 }
 
 function Copy-LanguageResources {
@@ -284,7 +285,7 @@ function Invoke-StandardModulesBuild {
     Assert-FileExists $compilerPath
     Assert-FileExists $generatorSource
 
-    Write-Host 'Rebuilding PascalABC.NET standard modules...'
+    Write-Host '=== Rebuilding standard library PCUs for .NET Framework 4.7.2 ==='
     Push-Location $generatorRoot
     try {
         if ([Console]::IsOutputRedirected) {
@@ -475,6 +476,7 @@ function Assert-RuntimeLayout {
             'PABCCompilerController.exe.config'
             'PABCCompilerWorker.exe'
             'PABCCompilerWorker.exe.config'
+            'LibraryPaths.ini'
         )
         $allowedRootExtensions = @('.dll', '.exe', '.config')
         $expectedExecutables = @(
@@ -500,7 +502,7 @@ function Assert-RuntimeLayout {
     }
 
     $unexpectedRootFiles = @(Get-ChildItem -LiteralPath $RuntimeRoot -File |
-        Where-Object { $_.Extension -notin $allowedRootExtensions })
+        Where-Object { $_.Extension -notin $allowedRootExtensions -and $_.Name -ne 'LibraryPaths.ini' })
     if ($unexpectedRootFiles.Count -ne 0) {
         throw "Unexpected files in bin root: $($unexpectedRootFiles.Name -join ', ')"
     }
@@ -515,7 +517,7 @@ function Assert-RuntimeLayout {
     Assert-DirectoryExists $libraryRoot
     $unexpectedLibraryFiles = @(Get-ChildItem -LiteralPath $libraryRoot -Recurse -File |
         Where-Object {
-            $_.Extension -notin @('.pas', '.pcu') -and
+            $_.Extension -ne '.pcu' -and
             $_.Name -ine 'turtle.png'
         })
     if ($unexpectedLibraryFiles.Count -ne 0) {
@@ -561,6 +563,7 @@ Assert-OutputRuntimeNotInUse
 
 # Both targets use this exact checkout. Never consume an older bin-net10.
 & (Join-Path $PascalABCSourcePath 'scripts\build-net10-runtime.ps1') -Configuration Release
+Write-Host '=== Rebuilding standard library PCUs for .NET 10 ==='
 & (Join-Path $PascalABCSourcePath 'scripts\rebuild-net10-standard-units.ps1') -Configuration Release -SkipBuild
 $Net10RuntimePath = Join-Path $PascalABCSourcePath 'bin-net10'
 
@@ -576,8 +579,13 @@ $modernRuntimeRoot = Join-Path $nextBinRoot 'net10'
 New-Item -ItemType Directory -Path $legacyRuntimeRoot | Out-Null
 New-Item -ItemType Directory -Path $modernRuntimeRoot | Out-Null
 
+$librarySourceRoot = Join-Path $PascalABCSourcePath 'LibSource'
+$sharedLibrarySourceRoot = Join-Path $nextBinRoot 'LibSource'
+Copy-PascalLibraryArtifacts $librarySourceRoot $sharedLibrarySourceRoot `
+    -Extensions @('.pas', '.pys', '.vb') -SharedSources
+
 & (Join-Path $PSScriptRoot 'import-net10-runtime.ps1') `
-    -RuntimePath $Net10RuntimePath -Destination $modernRuntimeRoot
+    -RuntimePath $Net10RuntimePath -Destination $modernRuntimeRoot -UseSharedLibrarySources
 
 # Keep the existing Framework compiler, standard-unit and host build chain.
 Invoke-PascalABCBuild
@@ -586,10 +594,30 @@ Invoke-StandardModulesBuild
 $legacyHostBuildRoot = Join-Path $hostBuildRoot 'net-framework'
 
 Write-Host 'Building .NET Framework compiler host from main PascalABC.NET...'
-& $compilerHostBuildScript -OutputRoot $hostBuildRoot `
-    -PascalABCSourcePath $PascalABCSourcePath -Target net-framework
-if ($LASTEXITCODE -ne 0) {
-    throw "PascalABC.NET compiler-host build failed with exit code $LASTEXITCODE."
+# The VSIX ships PCUs, not PABCRtl.dll. Stage the worker override without
+# editing the pinned compiler checkout or changing the ordinary IDE build.
+$workerSourcePath = Join-Path $PascalABCSourcePath 'PascalABCNet.CompilerWorker\Program.cs'
+$workerSource = [IO.File]::ReadAllText($workerSourcePath)
+$legacySwitch = 'UseDllForSystemUnits = true,'
+if ([regex]::Matches($workerSource, [regex]::Escape($legacySwitch)).Count -ne 1) {
+    throw 'The upstream worker changed; review its Framework system-unit setting.'
+}
+$stagedWorkerSource = Join-Path $hostBuildRoot 'FrameworkWorker.Program.cs'
+[IO.File]::WriteAllText($stagedWorkerSource, $workerSource.Replace($legacySwitch, 'UseDllForSystemUnits = false,'))
+$previousCustomTargets = $env:CustomAfterMicrosoftCommonTargets
+$previousWorkerSource = $env:PabcVscodeFrameworkWorkerSource
+try {
+    $env:CustomAfterMicrosoftCommonTargets = Join-Path $PSScriptRoot 'framework-worker-pcu.targets'
+    $env:PabcVscodeFrameworkWorkerSource = $stagedWorkerSource
+    & $compilerHostBuildScript -OutputRoot $hostBuildRoot `
+        -PascalABCSourcePath $PascalABCSourcePath -Target net-framework
+    if ($LASTEXITCODE -ne 0) {
+        throw "PascalABC.NET compiler-host build failed with exit code $LASTEXITCODE."
+    }
+}
+finally {
+    $env:CustomAfterMicrosoftCommonTargets = $previousCustomTargets
+    $env:PabcVscodeFrameworkWorkerSource = $previousWorkerSource
 }
 
 
@@ -608,9 +636,9 @@ Copy-HostOutput $legacyHostBuildRoot $legacyRuntimeRoot `
 
 $legacyLibRoot = Join-Path $legacyRuntimeRoot 'Lib'
 Copy-PascalLibraryArtifacts (Join-Path $pascalABCRuntimeRoot 'Lib') `
-    $legacyLibRoot -Extension '.pcu'
-Copy-PascalLibraryArtifacts (Join-Path $PascalABCSourcePath 'LibSource') `
-    $legacyLibRoot -Extension '.pas'
+    $legacyLibRoot -Extensions '.pcu'
+[IO.File]::WriteAllLines((Join-Path $legacyRuntimeRoot 'LibraryPaths.ini'),
+    @('SourceDirectory=../LibSource', 'NavigationSourcesOnly=true'))
 Copy-RequiredFile (Join-Path $pascalABCRuntimeRoot 'Lib\turtle.png') `
     $legacyLibRoot
 Copy-LanguageResources (Join-Path $pascalABCRuntimeRoot 'Lng') `

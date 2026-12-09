@@ -1,0 +1,11 @@
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'PascalABCNet.CompilerWorker' and '$(TargetFramework)' == 'net472'">
+    <Compile Remove="Program.cs" />
+    <Compile Include="$(PabcVscodeFrameworkWorkerSource)" />
+  </ItemGroup>
+  <Target Name="AssertVscodeFrameworkWorkerSource" BeforeTargets="CoreCompile"
+          Condition="'$(MSBuildProjectName)' == 'PascalABCNet.CompilerWorker' and '$(TargetFramework)' == 'net472'">
+    <Error Condition="!Exists('$(PabcVscodeFrameworkWorkerSource)')"
+           Text="The staged VS Code Framework worker source is missing." />
+  </Target>
+</Project>

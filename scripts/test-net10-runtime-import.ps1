@@ -37,6 +37,26 @@ $destination = Join-Path $testRoot 'valid'
 if (Test-Path (Join-Path $destination 'unlisted.dll')) { throw 'Unlisted DLL was imported.' }
 $prepared = Get-Content (Join-Path $destination 'net10-runtime.manifest.json') -Raw | ConvertFrom-Json
 if (@($prepared.files | Where-Object path -like '*.pcu').Count -ne 4) { throw 'Prepared PCUs were not recorded.' }
+$shared = Join-Path $testRoot 'LibSource'
+$modernSources = Join-Path $shared 'Targets/net10'
+New-Item -ItemType Directory -Path $modernSources -Force | Out-Null
+foreach ($unit in $units) {
+    $sourceDirectory = if ($unit -eq 'PABCSystem') { $modernSources } else { $shared }
+    Copy-Item -LiteralPath (Join-Path $source "Lib/$unit.pas") -Destination $sourceDirectory
+}
+$sharedDestination = Join-Path $testRoot 'shared-kit'
+& (Join-Path $PSScriptRoot 'import-net10-runtime.ps1') -RuntimePath $source -Destination $sharedDestination -UseSharedLibrarySources
+& (Join-Path $PSScriptRoot 'verify-net10-runtime.ps1') -RuntimePath $sharedDestination
+if (@(Get-ChildItem -LiteralPath $sharedDestination -Recurse -Filter '*.pas').Count) { throw 'Duplicate sources were imported.' }
+foreach ($unit in $units) {
+    if (-not (Test-Path -LiteralPath (Join-Path $sharedDestination "Lib/$unit.pcu"))) { throw "Missing prepared PCU: $unit" }
+}
+$configuration = Get-Content -LiteralPath (Join-Path $sharedDestination 'LibraryPaths.ini')
+if ('SourceDirectory=../LibSource' -notin $configuration -or 'NavigationSourcesOnly=true' -notin $configuration) {
+    throw 'The packaged runtime does not reference navigation-only sources.'
+}
+[IO.File]::WriteAllText((Join-Path $modernSources 'PABCSystem.pas'), 'wrong target source')
+Must-Fail { & (Join-Path $PSScriptRoot 'import-net10-runtime.ps1') -RuntimePath $source -Destination (Join-Path $testRoot 'shared-mismatch') -UseSharedLibrarySources } 'Shared source differs'
 Must-Fail { & (Join-Path $PSScriptRoot 'import-net10-runtime.ps1') -RuntimePath $source -Destination (Join-Path $testRoot 'wrong-pin') -ManifestSha256 ('0' * 64) } 'pinned SHA-256'
 [IO.File]::WriteAllText((Join-Path $destination 'extra.dll'), 'unexpected file')
 Must-Fail { & (Join-Path $PSScriptRoot 'verify-net10-runtime.ps1') -RuntimePath $destination } 'extra or missing'
@@ -47,4 +67,4 @@ $files[0].path = '../escape.dll'
 [ordered]@{ configuration = 'Release'; files = @($files) } | ConvertTo-Json -Depth 5 |
     Set-Content -LiteralPath $manifestPath -Encoding UTF8
 Must-Fail { & (Join-Path $PSScriptRoot 'import-net10-runtime.ps1') -RuntimePath $source -Destination (Join-Path $testRoot 'escape') } 'Invalid or duplicate'
-Write-Host 'PASS: manifest-only import, PCU hashing, pinning, extra-file rejection, tampering and traversal rejection.'
+Write-Host 'PASS: manifest-only import, shared library sources, PCU hashing, pinning, extra-file rejection, tampering and traversal rejection.'

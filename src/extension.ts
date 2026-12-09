@@ -1048,11 +1048,25 @@ async function performCompileActiveDocument(
                     'output'
                 );
                 await fs.promises.mkdir(outputDirectory, { recursive: true });
+                const bin = path.join(context.extensionPath, 'bin');
+                const bundledLibraryRoots = [
+                    path.join(bin, 'LibSource'),
+                    path.join(bin, 'net10', 'LibSource'),
+                    path.join(bin, 'net10', 'Lib'),
+                    path.join(bin, 'net-framework', 'Lib')
+                ];
                 const response =
                     await controller.compile(sourceFileName, outputDirectory,
                         vscode.workspace.textDocuments
                             .filter(item => !item.isClosed && item.uri.scheme === 'file' &&
-                                path.extname(item.uri.fsPath).toLowerCase() === '.pas')
+                                path.extname(item.uri.fsPath).toLowerCase() === '.pas' &&
+                                // Bundled sources opened for navigation must not
+                                // become in-memory inputs or shadow the runtime PCUs.
+                                !bundledLibraryRoots.some(root => {
+                                    const relative = path.relative(root, item.uri.fsPath);
+                                    return relative !== '' && !path.isAbsolute(relative) &&
+                                        relative !== '..' && !relative.startsWith('..' + path.sep);
+                                }))
                             .map(item => ({ fileName: item.uri.fsPath, text: item.getText() })));
 
                 publishDiagnostics(response, diagnostics);
