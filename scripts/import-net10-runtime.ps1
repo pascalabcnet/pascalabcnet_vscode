@@ -19,8 +19,16 @@ $manifestPath = Join-Path $source 'net10-runtime.manifest.json'
 $sourceHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
 if ($ManifestSha256 -and $sourceHash -ne $ManifestSha256) { throw 'The source runtime manifest does not match the pinned SHA-256.' }
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+# Upstream kits may declare standard library sources in the manifest while
+# keeping the sources in LibSource (sourcesInLibSource = true). Those entries
+# are validated against the shared LibSource copy instead of the kit itself.
+$sourcesInLibSource = $false
+if ($manifest.PSObject.Properties['sourcesInLibSource']) {
+    $sourcesInLibSource = [bool]$manifest.sourcesInLibSource
+}
 $files = New-Object 'System.Collections.Generic.List[object]'
 $listed = @{}
+$sharedSourceHashes = @{}
 function Add-KitFile([string]$RelativePath, [string]$ExpectedHash) {
     $relative = $RelativePath.Replace('\', '/')
     if ([IO.Path]::IsPathRooted($relative) -or $relative -match '(^|/)\.\.?(/|$)|:|//|^/|/$' -or
@@ -46,6 +54,19 @@ function Add-KitFile([string]$RelativePath, [string]$ExpectedHash) {
 }
 foreach ($file in $manifest.files) {
     if ($file.sha256 -notmatch '^[A-Fa-f0-9]{64}$') { throw "Invalid source hash: $($file.path)" }
+    $normalized = $file.path.Replace('\', '/')
+    if ($sourcesInLibSource -and $normalized -match '^(?:Lib|LibSource)/(.+\.(?:pas|pys|vb))$') {
+        $sharedRelative = $Matches[1]
+        if (-not $UseSharedLibrarySources) {
+            throw "Runtime sources live in LibSource; -UseSharedLibrarySources is required: $normalized"
+        }
+        if ($sharedRelative -match '(^|/)\.\.?(/|$)|:|//|^/|/$' -or
+            $sharedSourceHashes.ContainsKey($sharedRelative)) {
+            throw "Invalid or duplicate runtime path: $($file.path)"
+        }
+        $sharedSourceHashes[$sharedRelative] = $file.sha256
+        continue
+    }
     Add-KitFile $file.path $file.sha256
 }
 foreach ($name in @('pabcnetc', 'pabcnetcclear', 'PABCCompilerController', 'PABCCompilerWorker', 'PascalABCNet.LanguageServer')) {
@@ -57,7 +78,9 @@ foreach ($name in @('Compiler.dll', 'CodeCompletion.dll', 'PascalABCNet.Language
     if (-not $listed.ContainsKey($name)) { throw "Shared runtime library missing: $name" }
 }
 if (-not (@($listed.Keys | Where-Object { $_ -like 'Lng/*' }).Count)) { throw 'Runtime language resources are missing.' }
-if (-not ($listed.ContainsKey('Lib/PABCSystem.pas') -or $listed.ContainsKey('LibSource/PABCSystem.pas'))) {
+if (-not ($listed.ContainsKey('Lib/PABCSystem.pas') -or
+    $listed.ContainsKey('LibSource/PABCSystem.pas') -or
+    $sharedSourceHashes.ContainsKey('PABCSystem.pas'))) {
     throw 'Runtime standard library sources are missing.'
 }
 # Upstream exports prepared PCUs separately. Only caches corresponding to
@@ -74,6 +97,19 @@ foreach ($file in @($manifest.files)) {
 }
 foreach ($name in @('PABCSystem', 'PABCExtensions', '__RunMode', '__RedirectIOMode')) {
     if (-not $listed.ContainsKey("Lib/$name.pcu")) { throw "Prepared standard PCU missing: $name" }
+}
+if ($sharedSourceHashes.Count) {
+    $sharedLibraryRoot = Join-Path (Split-Path -Parent $target) 'LibSource'
+    foreach ($sharedRelative in @($sharedSourceHashes.Keys)) {
+        $sharedPath = Join-Path $sharedLibraryRoot "Targets/net10/$sharedRelative"
+        if (-not (Test-Path -LiteralPath $sharedPath -PathType Leaf)) {
+            $sharedPath = Join-Path $sharedLibraryRoot $sharedRelative
+        }
+        if (-not (Test-Path -LiteralPath $sharedPath -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $sharedPath -Algorithm SHA256).Hash -ne $sharedSourceHashes[$sharedRelative]) {
+            throw "Shared source differs from the prepared .NET 10 runtime: $sharedRelative"
+        }
+    }
 }
 $packagedFiles = @(foreach ($file in $files) {
     if ($UseSharedLibrarySources -and $file.path -match '^(?:Lib|LibSource)/(.+\.(?:pas|pys|vb))$') {

@@ -1924,6 +1924,12 @@ function startLanguageServer(context: vscode.ExtensionContext): void {
                                 .map((text: string) => new vscode.InlineCompletionItem(text))
                         };
                     } catch (error) {
+                        const code = (error as { code?: number } | undefined)?.code;
+                        if (token.isCancellationRequested ||
+                            error instanceof vscode.CancellationError ||
+                            code === -32800 || code === -32802) {
+                            return { items: [] };
+                        }
                         output.error(`[fullline] inline completion request failed: ${String(error)}`);
                         return { items: [] };
                     }
