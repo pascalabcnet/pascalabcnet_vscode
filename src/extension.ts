@@ -41,6 +41,7 @@ let fullLineOperation: Promise<unknown> = Promise.resolve();
 // Set while applyFullLineState itself flips the enabled setting, so the
 // configuration listener does not run a second, redundant apply cycle.
 let suppressConfigApply = false;
+const FULL_LINE_INSTALL_PROMPT_DISABLED_KEY = 'pascalabc.fullLineCompletion.installPromptDisabled';
 
 type CompilerTarget = 'net-framework' | 'net10';
 
@@ -2139,7 +2140,7 @@ function registerFullLineCompletion(
 async function applyFullLineState(
     context: vscode.ExtensionContext,
     output: vscode.OutputChannel,
-    options: { install?: boolean; enable?: boolean }
+    options: { install?: boolean; enable?: boolean; skipConfirm?: boolean }
 ): Promise<void> {
     if (options.enable && !fullline.getFullLineSettings().enabled) {
         // «Установить/обновить» включает фичу сама; слушатель настройки на этот
@@ -2166,7 +2167,7 @@ async function applyFullLineState(
 
     let installed = fullline.isInstalled(installDir);
     if (!installed || options.install) {
-        const proceed = await confirmFullLineInstall(installed);
+        const proceed = options.skipConfirm === true || await confirmFullLineInstall(installed);
         if (!proceed) {
             if (!installed) {
                 await setFullLineEnabled(false);
@@ -2362,21 +2363,52 @@ function trackModelWarmup(installDir: string, output: vscode.OutputChannel): voi
         }));
 }
 
+async function promptFullLineInstallOnStartup(
+    context: vscode.ExtensionContext,
+    output: vscode.OutputChannel
+): Promise<void> {
+    if (context.globalState.get<boolean>(FULL_LINE_INSTALL_PROMPT_DISABLED_KEY) === true) {
+        return;
+    }
+
+    const installLabel = 'Установить';
+    const laterLabel = 'Позже';
+    const neverLabel = 'Не предлагать';
+    const action = await vscode.window.showInformationMessage(
+        'ИИ-дополнение строк не установлено. Установить компоненты (llama.cpp и модель ИИ)?',
+        installLabel,
+        laterLabel,
+        neverLabel);
+    if (action === installLabel) {
+        await applyFullLineState(context, output, {
+            install: true,
+            enable: true,
+            skipConfirm: true
+        });
+        return;
+    }
+    if (action === neverLabel) {
+        await context.globalState.update(FULL_LINE_INSTALL_PROMPT_DISABLED_KEY, true);
+        output.appendLine('Full line completion install prompt disabled by user.');
+    }
+    if (fullline.getFullLineSettings().enabled) {
+        await setFullLineEnabled(false);
+    }
+}
+
 async function checkFullLineOnStartup(
     context: vscode.ExtensionContext,
     output: vscode.OutputChannel
 ): Promise<void> {
-    const settings = fullline.getFullLineSettings();
-    if (!settings.enabled) {
-        return;
-    }
     const installDir = fullline.getInstallDir();
 
     if (!fullline.isInstalled(installDir)) {
-        // «Включено, но не установлено» — доводим до разрешения тем же модальным
-        // диалогом установки, что и при включении галочки: окно не должно
-        // исчезать незамеченным (обычное уведомление легко пропустить).
-        await applyFullLineState(context, output, {});
+        await promptFullLineInstallOnStartup(context, output);
+        return;
+    }
+
+    const settings = fullline.getFullLineSettings();
+    if (!settings.enabled) {
         return;
     }
 
