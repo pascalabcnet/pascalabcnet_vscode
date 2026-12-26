@@ -1755,7 +1755,10 @@ class FilteredServerOutput implements vscode.OutputChannel {
     }
 }
 
-function startLanguageServer(context: vscode.ExtensionContext): void {
+function startLanguageServer(
+    context: vscode.ExtensionContext,
+    options: { suspendFullLine?: boolean } = {}
+): void {
     const output = getLanguageServerOutput(context);
     for (const disposable of languageServerExtras) {
         disposable.dispose();
@@ -1826,8 +1829,12 @@ function startLanguageServer(context: vscode.ExtensionContext): void {
     // directory (survives extension updates), not in bin/net10; the server
     // picks it up through --plugins-dir when the feature is on.
     const fullLineInstallDir = fullline.getInstallDir();
-    const fullLineActive = fullline.getFullLineSettings().enabled &&
+    const fullLineActive = options.suspendFullLine !== true &&
+        fullline.getFullLineSettings().enabled &&
         fullline.isInstalled(fullLineInstallDir);
+    if (options.suspendFullLine === true) {
+        output.info('Starting Language Server without full-line plugin (setup in progress).');
+    }
     const serverArgs = [
         serverPath,
         '--stdio',
@@ -2179,11 +2186,17 @@ async function applyFullLineState(
         }
         // Setup переизвлекает файлы llama.cpp и перекладывает dll — оба заняты
         // работающим сервером и его плагином, сначала остановим их.
+        // Нужно, когда обновляем/переустанавливаем компоненты
         await stopLanguageServer(context);
         await fullline.stopLlamaServer(installDir);
+        // Пока setup скачивает llama.cpp и модель, IntelliSense должен
+        // продолжать работать: поднимаем сервер без плагина, а нормальный
+        // запуск с плагином делаем после завершения установки.
+        startLanguageServer(context, { suspendFullLine: true });
         installed = await installFullLineComponents(context, output);
         if (!installed) {
-            startLanguageServer(context);
+            // если плагин работал ранее, то нужно сделать откат перезапуском
+            await restartLanguageServer(context);
             return;
         }
     } else {
