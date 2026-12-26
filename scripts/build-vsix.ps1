@@ -1,5 +1,7 @@
 [CmdletBinding()]
-param()
+param(
+    [string]$FullLinePluginRepoRoot
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -52,7 +54,12 @@ try {
     Assert-LastExitCode 'TypeScript compilation'
 
     Write-Host '=== Staging full line completion bundle ==='
-    & (Join-Path $PSScriptRoot 'import-fullline-plugin.ps1')
+    $importArgs = @{}
+    if (-not [string]::IsNullOrWhiteSpace($FullLinePluginRepoRoot)) {
+        $importArgs['PluginRepoRoot'] = $FullLinePluginRepoRoot
+    }
+    & (Join-Path $PSScriptRoot 'import-fullline-plugin.ps1') @importArgs
+    Assert-LastExitCode 'Full line completion bundle import'
 
     Write-Host "=== Packaging $vsixName ==="
     & npx.cmd --yes '@vscode/vsce' package --out $vsixPath

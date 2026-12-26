@@ -21,6 +21,7 @@ import * as fullline from './fullline';
 
 let controller: CompilerController | undefined;
 let languageClient: LanguageClient | undefined;
+let languageClientStart: Promise<void> | undefined;
 let runTerminal: vscode.Terminal | undefined;
 let lastRun: {
     terminal: vscode.Terminal;
@@ -436,7 +437,7 @@ function registerSnippetProvider(
     );
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
     const output = vscode.window.createOutputChannel(
         'PascalABC.NET',
         'pascalabc-output'
@@ -460,9 +461,14 @@ export function activate(context: vscode.ExtensionContext): void {
         snippetProvider
     );
 
+    const languageServerOutput = getLanguageServerOutput(context);
+    // Deploy before the language server starts: the plugin dll is then not
+    // locked by a running server, and startup never has to stop a server it
+    // has just launched (which also spawns and immediately kills llama-server).
+    await deployFullLinePluginBeforeServerStart(context, languageServerOutput);
     startLanguageServer(context);
     // Логи установки/обновления ИИ-дополнения идут в канал Language Server.
-    registerFullLineCompletion(context, getLanguageServerOutput(context));
+    registerFullLineCompletion(context, languageServerOutput);
     void clearMovedFullLineSettings();
 
     context.subscriptions.push(
@@ -1894,49 +1900,73 @@ function startLanguageServer(context: vscode.ExtensionContext): void {
 
     // Full line completion: forwarded to the language server, whose plugins
     // provide the suggestion text (pascalabc/inlineCompletion request).
-    languageServerExtras.push(
-        vscode.languages.registerInlineCompletionItemProvider(
-            { language: 'pascalabc' },
-            {
-                async provideInlineCompletionItems(
-                    document: vscode.TextDocument,
-                    position: vscode.Position,
-                    _context: vscode.InlineCompletionContext,
-                    token: vscode.CancellationToken
-                ) {
-                    if (!fullline.getFullLineSettings().enabled) {
-                        return { items: [] };
-                    }
-                    if (!client.isRunning()) {
-                        return { items: [] };
-                    }
-                    try {
-                        const result = await client.sendRequest<{
-                            items?: { insertText?: string }[];
-                        }>('pascalabc/inlineCompletion', {
-                            textDocument: { uri: document.uri.toString() },
-                            position: { line: position.line, character: position.character }
-                        }, token);
-                        return {
-                            items: (result?.items ?? [])
-                                .map((item: { insertText?: string }) => item.insertText)
-                                .filter((text): text is string => typeof text === 'string' && text.length > 0)
-                                .map((text: string) => new vscode.InlineCompletionItem(text))
-                        };
-                    } catch (error) {
-                        const code = (error as { code?: number } | undefined)?.code;
-                        if (token.isCancellationRequested ||
-                            error instanceof vscode.CancellationError ||
-                            code === -32800 || code === -32802) {
+    // Register only when the feature is enabled and the plugin is installed;
+    // otherwise VS Code must not associate any inline provider with pascalabc.
+    if (fullLineActive) {
+        languageServerExtras.push(
+            vscode.languages.registerInlineCompletionItemProvider(
+                { language: 'pascalabc' },
+                {
+                    async provideInlineCompletionItems(
+                        document: vscode.TextDocument,
+                        position: vscode.Position,
+                        _context: vscode.InlineCompletionContext,
+                        token: vscode.CancellationToken
+                    ) {
+                        if (!fullline.getFullLineSettings().enabled) {
                             return { items: [] };
                         }
-                        output.error(`[fullline] inline completion request failed: ${String(error)}`);
-                        return { items: [] };
+                        if (!client.isRunning()) {
+                            return { items: [] };
+                        }
+                        try {
+                            const result = await client.sendRequest<{
+                                items?: {
+                                    insertText?: string;
+                                    range?: {
+                                        start?: { line?: number; character?: number };
+                                        end?: { line?: number; character?: number };
+                                    };
+                                }[];
+                            }>('pascalabc/inlineCompletion', {
+                                textDocument: { uri: document.uri.toString() },
+                                position: { line: position.line, character: position.character }
+                            }, token);
+                            return {
+                                items: (result?.items ?? []).flatMap((item) => {
+                                    if (typeof item.insertText !== 'string' || item.insertText.length === 0) {
+                                        return [];
+                                    }
+                                    const range = item.range;
+                                    const editRange = typeof range?.start?.line === 'number' &&
+                                        typeof range?.start?.character === 'number' &&
+                                        typeof range?.end?.line === 'number' &&
+                                        typeof range?.end?.character === 'number'
+                                        ? new vscode.Range(
+                                            range.start.line,
+                                            range.start.character,
+                                            range.end.line,
+                                            range.end.character
+                                        )
+                                        : new vscode.Range(position, position);
+                                    return [new vscode.InlineCompletionItem(item.insertText, editRange)];
+                                })
+                            };
+                        } catch (error) {
+                            const code = (error as { code?: number } | undefined)?.code;
+                            if (token.isCancellationRequested ||
+                                error instanceof vscode.CancellationError ||
+                                code === -32800 || code === -32802) {
+                                return { items: [] };
+                            }
+                            output.error(`[fullline] inline completion request failed: ${String(error)}`);
+                            return { items: [] };
+                        }
                     }
                 }
-            }
-        )
-    );
+            )
+        );
+    }
 
     languageServerExtras.push(
         vscode.workspace.registerTextDocumentContentProvider('pascalabc-metadata', {
@@ -1965,7 +1995,7 @@ function startLanguageServer(context: vscode.ExtensionContext): void {
     }));
 
     languageClient = client;
-    void client.start().then(() => {
+    languageClientStart = client.start().then(() => {
         output.info('Language Server client started.');
     }).catch((error: unknown) => {
         if (languageClient === client) {
@@ -2017,10 +2047,45 @@ async function clearMovedFullLineSettings(): Promise<void> {
     }
 }
 
+async function deployFullLinePluginBeforeServerStart(
+    context: vscode.ExtensionContext,
+    output: vscode.OutputChannel
+): Promise<void> {
+    const settings = fullline.getFullLineSettings();
+    if (!settings.enabled) {
+        return;
+    }
+    const installDir = fullline.getInstallDir();
+    if (!fullline.isInstalled(installDir)) {
+        return;
+    }
+    if (!fullline.isPluginDeployNeeded(context, installDir)) {
+        return;
+    }
+    try {
+        await fullline.deployPluginDll(context, installDir);
+        output.appendLine('Full line completion plugin updated before language server start.');
+    } catch (error) {
+        // checkFullLineOnStartup retries the deploy with the server stopped.
+        output.appendLine(`Plugin redeploy before startup skipped: ${String(error)}`);
+    }
+}
+
 async function stopLanguageServer(context: vscode.ExtensionContext): Promise<void> {
     const client = languageClient;
+    const startPromise = languageClientStart;
     languageClient = undefined;
-    if (client?.needsStop()) {
+    languageClientStart = undefined;
+    if (!client) {
+        return;
+    }
+    // A stop requested right after activate() arrives while the client is
+    // still Starting: LanguageClient.stop() rejects in that state. Wait for
+    // the start attempt to settle (Running or failed/Stopped) first.
+    if (startPromise) {
+        await startPromise.catch(() => undefined);
+    }
+    if (client.needsStop()) {
         try {
             await client.stop();
         } catch (error) {
@@ -2122,8 +2187,11 @@ async function applyFullLineState(
         }
     } else {
         try {
-            // Extension updates replace the VSIX folder; keep the deployed dll
-            // in sync with the bundled one.
+            // Extension updates replace the VSIX folder; keep the deployed
+            // plugin in sync with the bundled one. Stop the language server
+            // first: on Windows the loaded plugin dll and tree-sitter native
+            // libraries stay locked until the host process exits.
+            await stopLanguageServer(context);
             await fullline.deployPluginDll(context, installDir);
         } catch (error) {
             output.appendLine(`Plugin redeploy skipped: ${String(error)}`);
@@ -2312,13 +2380,6 @@ async function checkFullLineOnStartup(
         return;
     }
 
-    try {
-        // Cheap local consistency check; also refreshes the dll after updates.
-        await fullline.deployPluginDll(context, installDir);
-    } catch (error) {
-        output.appendLine(`Plugin redeploy skipped: ${String(error)}`);
-    }
-
     // Model version check against the recommended revision (cheap, local).
     const config = fullline.readSetupConfig(installDir);
     const recommendedUrl = fullline.resolveModelUrl();
@@ -2372,7 +2433,13 @@ export async function deactivate(): Promise<void> {
     controller = undefined;
 
     const client = languageClient;
+    const startPromise = languageClientStart;
     languageClient = undefined;
+    languageClientStart = undefined;
+    if (startPromise) {
+        // Same Starting-state race as in stopLanguageServer().
+        await startPromise.catch(() => undefined);
+    }
     if (client?.needsStop()) {
         await client.stop();
     }

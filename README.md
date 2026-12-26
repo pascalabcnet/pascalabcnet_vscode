@@ -129,9 +129,11 @@ Settings:
 
 Install policy: components are installed **outside the extension folder**, to
 `%LOCALAPPDATA%\PascalABC.NET\` — `llama.cpp\` holds the runtime and the
-model, `LspPlugins\` (next to it) holds the LSP plugin dll. Extension updates
-re-deploy the plugin automatically and never touch the installed model, so no
-reinstall is needed after updating. The model is versioned independently: when
+model, `LspPlugins\` is the shared root for plugins and
+`LspPlugins\FullLineCompletion\` holds our LSP plugin and its tree-sitter
+runtime (managed assembly + native parser for the host platform). Extension
+updates re-deploy the plugin automatically and never touch the installed
+model, so no reinstall is needed after updating. The model is versioned independently: when
 a new recommended model is published, the extension offers to update it at
 startup (updates never happen silently).
 
@@ -224,11 +226,12 @@ The AI full-line completion plugin lives in a separate repository,
 (`scripts/import-fullline-plugin.ps1`) builds it and stages the binaries into
 `fullline/` before `vsce package`:
 
-- a checkout of the plugin repository next to this one (a sibling
-  `pascalabcnet_full_line_completion` folder) is used when present;
-- otherwise the repository is cloned automatically into `.build/fullline-plugin`
+- by default the repository is cloned automatically into `.build/fullline-plugin`
   at the revision listed in `scripts/fullline-plugin.ref` (set that file to a
-  release tag of the plugin repository for reproducible packages).
+  release tag of the plugin repository for reproducible packages);
+- pass `-FullLinePluginRepoRoot D:\pascalabcnet_full_line_completion` to
+  `build-vsix.ps1` (or `-PluginRepoRoot` to `import-fullline-plugin.ps1`) to
+  use a local checkout instead, without fetching or checking out anything in it.
 
 ## Updating the Backend
 

@@ -4,9 +4,8 @@
 # запускается прямо из бандла. Запускать перед scripts/build-vsix.ps1.
 #
 # Репозиторий плагина ищется в таком порядке:
-#   1) явный -PluginRepoRoot;
-#   2) соседний каталог ..\..\pascalabcnet_full_line_completion (для разработки);
-#   3) автоматический клон в .build\fullline-plugin на уровне -PluginRepoRef
+#   1) явный -PluginRepoRoot (в том числе локальный соседний каталог);
+#   2) автоматический клон в .build\fullline-plugin на уровне -PluginRepoRef
 #      (см. scripts/fullline-plugin.ref) — сборка VSIX не требует ручной
 #      подготовки и работает у любого, у кого есть доступ к организации.
 [CmdletBinding()]
@@ -25,14 +24,7 @@ $bundleDir = Join-Path $repositoryRoot 'fullline'
 
 $managedClone = $false
 if ([string]::IsNullOrWhiteSpace($PluginRepoRoot)) {
-    # $PSScriptRoot is not available inside param() default values.
-    $siblingRoot = [System.IO.Path]::GetFullPath(
-        (Join-Path $PSScriptRoot '..\..\pascalabcnet_full_line_completion'))
-    if (Test-Path -LiteralPath $siblingRoot -PathType Container) {
-        $PluginRepoRoot = $siblingRoot
-    } else {
-        $PluginRepoRoot = Join-Path $repositoryRoot '.build\fullline-plugin'
-    }
+    $PluginRepoRoot = Join-Path $repositoryRoot '.build\fullline-plugin'
 }
 $PluginRepoRoot = [System.IO.Path]::GetFullPath($PluginRepoRoot)
 
@@ -120,10 +112,29 @@ if (Test-Path -LiteralPath $bundleDir) {
 }
 New-Item -ItemType Directory -Path $bundleDir | Out-Null
 
-# Only the plugin assembly is deployed: contract assemblies bind to the
-# language server's own copies at runtime (host-first resolution).
-Copy-Item -LiteralPath (Join-Path $pluginBin 'FullLineCompletionLspPlugin.dll') -Destination $bundleDir
-Copy-Item -LiteralPath (Join-Path $pluginBin 'FullLineCompletionLspPlugin.pdb') -Destination $bundleDir -ErrorAction SilentlyContinue
+# Only the plugin assembly and its private runtime dependencies are deployed:
+# contract assemblies bind to the language server's own copies at runtime
+# (host-first resolution). TreeSitter is not provided by the host, so its
+# managed assembly, deps.json (AssemblyDependencyResolver reads it) and native
+# libraries from runtimes/<rid>/native go with the plugin.
+$requiredPluginFiles = @(
+    'FullLineCompletionLspPlugin.dll',
+    'FullLineCompletionLspPlugin.deps.json',
+    'PascalABCNet.TreeSitter.dll')
+foreach ($file in $requiredPluginFiles) {
+    $source = Join-Path $pluginBin $file
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+        throw "Expected plugin output was not found: $source"
+    }
+    Copy-Item -LiteralPath $source -Destination $bundleDir
+}
+Copy-Item -LiteralPath (Join-Path $pluginBin 'FullLineCompletionLspPlugin.pdb') `
+    -Destination $bundleDir -ErrorAction SilentlyContinue
+$runtimesSource = Join-Path $pluginBin 'runtimes'
+if (-not (Test-Path -LiteralPath $runtimesSource -PathType Container)) {
+    throw "Expected plugin runtimes directory was not found: $runtimesSource"
+}
+Copy-Item -LiteralPath $runtimesSource -Destination (Join-Path $bundleDir 'runtimes') -Recurse
 
 # The setup tool is a framework-dependent console app: the dll needs its
 # runtimeconfig (and deps) to run via `dotnet FullLineCompletionSetup.dll`.

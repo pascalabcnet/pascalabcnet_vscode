@@ -37,7 +37,11 @@
         "editor.tabSize": 2,
         "editor.insertSpaces": true,
         "editor.inlineSuggest.enabled": true,
-        "editor.quickSuggestions": false
+        "editor.quickSuggestions": false,
+        "github.copilot.nextEditSuggestions.enabled": false
+      },
+      "github.copilot.enable": {
+        "pascalabc": false
       },
       "editor.tokenColorCustomizations": {
         "[*Light*]": {
