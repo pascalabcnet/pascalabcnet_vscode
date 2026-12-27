@@ -152,7 +152,8 @@ class CompilerController implements vscode.Disposable {
     public async compile(
         fileName: string,
         outputDirectory: string,
-        sourceFiles: { fileName: string; text: string }[]
+        sourceFiles: { fileName: string; text: string }[],
+        language?: string
     ): Promise<CompileResponse> {
         const progress = new CompilationProgress(this.output);
         try {
@@ -162,6 +163,7 @@ class CompilerController implements vscode.Disposable {
             emitEvents: true,
             fileName,
             outputDirectory,
+            language,
             sourceFiles
             }, 5 * 60 * 1000, event => progress.update(event));
         } finally {
@@ -551,7 +553,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         async () => {
             if (process.platform !== 'win32') {
                 void vscode.window.showInformationMessage(
-                    'PascalABC.NET uses the .NET 10 compiler on Linux.'
+                    vscode.l10n.t('PascalABC.NET uses the .NET 10 compiler on Linux.')
                 );
                 return;
             }
@@ -585,6 +587,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             output.appendLine(
                 `Compiler target changed to ${getCompilerTargetLabel()}.`
             );
+        })
+    );
+
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeConfiguration(event => {
+            if (!event.affectsConfiguration('pascalabc.language')) {
+                return;
+            }
+            // The language is a startup argument of the language server:
+            // apply it by restarting the server. The compiler receives the
+            // same language with every compile request.
+            if (!languageClient) {
+                return;
+            }
+            void restartLanguageServer(context);
         })
     );
 
@@ -622,7 +639,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 canSelectFiles: true,
                 canSelectFolders: false,
                 canSelectMany: false,
-                openLabel: 'Открыть PascalABC.NET файл',
+                openLabel: vscode.l10n.t('Open a PascalABC.NET file'),
                 filters: {
                     'PascalABC.NET': ['pas']
                 }
@@ -647,7 +664,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
             if (!document) {
                 void vscode.window.showErrorMessage(
-                    'Нет активного файла для сохранения.'
+                    vscode.l10n.t('There is no active file to save.')
                 );
                 return;
             }
@@ -656,7 +673,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
             if (!savedDocument && document.uri.scheme !== 'untitled') {
                 void vscode.window.showErrorMessage(
-                    'Не удалось сохранить файл.'
+                    vscode.l10n.t('Could not save the file.')
                 );
             }
         }
@@ -682,25 +699,25 @@ function showCompilerTargetQuickPick(
         ? [
         {
             label: '.NET Framework 4.7.2',
-            description: 'Classic PascalABC.NET runtime',
+            description: vscode.l10n.t('Classic PascalABC.NET runtime'),
             target: 'net-framework'
         },
         {
             label: '.NET 10',
-            description: 'Modern .NET runtime',
+            description: vscode.l10n.t('Modern .NET runtime'),
             target: 'net10'
         }
         ]
         : [
             {
                 label: '.NET 10',
-                description: 'Modern cross-platform runtime',
+                description: vscode.l10n.t('Modern cross-platform runtime'),
                 target: 'net10'
             }
         ];
     const quickPick = vscode.window.createQuickPick<CompilerTargetQuickPickItem>();
-    quickPick.title = 'Select PascalABC.NET compiler';
-    quickPick.placeholder = 'Choose a compiler target';
+    quickPick.title = vscode.l10n.t('Select PascalABC.NET compiler');
+    quickPick.placeholder = vscode.l10n.t('Choose a compiler target');
     quickPick.items = items;
     quickPick.activeItems = items.filter(item => item.target === currentTarget);
 
@@ -826,18 +843,19 @@ async function compileActiveDocument(
 
     if (!document) {
         void vscode.window.showErrorMessage(
-            'Нет активного файла PascalABC.NET для компиляции.'
+            vscode.l10n.t('There is no active PascalABC.NET file to compile.')
         );
         return;
     }
 
     if (compilationInProgress) {
+        const restartLabel = vscode.l10n.t('Restart compiler');
         const action = await vscode.window.showWarningMessage(
-            'PascalABC.NET: компиляция уже выполняется.',
-            'Перезапустить компилятор'
+            vscode.l10n.t('PascalABC.NET: compilation is already running.'),
+            restartLabel
         );
 
-        if (action === 'Перезапустить компилятор') {
+        if (action === restartLabel) {
             await vscode.commands.executeCommand(
                 'pascalabc.restartCompiler'
             );
@@ -898,7 +916,8 @@ async function stopActiveRun(): Promise<void> {
             });
             const timeout = setTimeout(() => {
                 subscription.dispose();
-                reject(new Error('PascalABC.NET: терминал предыдущего запуска не закрылся. Закройте его и повторите Run.'));
+                reject(new Error(vscode.l10n.t(
+                    'PascalABC.NET: the previous run terminal did not close. Close it and run again.')));
             }, 5000);
             run.terminal.dispose();
         });
@@ -927,7 +946,9 @@ async function waitForRunExecutable(outputFile: string): Promise<void> {
                 throw error;
             }
             if (Date.now() >= deadline) {
-                throw new Error(`PascalABC.NET: нет доступа на запись к ${outputFile}. Завершите предыдущий запуск и повторите Run.`);
+                throw new Error(vscode.l10n.t(
+                    'PascalABC.NET: no write access to {0}. Finish the previous run and run again.',
+                    outputFile));
             }
             await new Promise(resolve => setTimeout(resolve, 50));
         }
@@ -944,12 +965,13 @@ async function performCompileActiveDocument(
             let document = initialDocument;
 
             if (document.uri.scheme === 'untitled') {
+                const saveLabel = vscode.l10n.t('Save');
                 const saveAction = await vscode.window.showInformationMessage(
-                    'Сначала сохраните файл PascalABC.NET на диске.',
-                    'Сохранить'
+                    vscode.l10n.t('Save the PascalABC.NET file to disk first.'),
+                    saveLabel
                 );
 
-                if (saveAction !== 'Сохранить') {
+                if (saveAction !== saveLabel) {
                     return;
                 }
 
@@ -972,14 +994,14 @@ async function performCompileActiveDocument(
                     `Cannot compile document URI: ${document.uri.toString()}`
                 );
                 void vscode.window.showErrorMessage(
-                    'Можно компилировать только файл на диске.'
+                    vscode.l10n.t('Only a file on disk can be compiled.')
                 );
                 return;
             }
 
             if (path.extname(sourceFileName).toLowerCase() !== '.pas') {
                 void vscode.window.showErrorMessage(
-                    'Текущий файл не имеет расширения .pas.'
+                    vscode.l10n.t('The current file does not have a .pas extension.')
                 );
                 return;
             }
@@ -989,7 +1011,7 @@ async function performCompileActiveDocument(
 
                 if (!saved) {
                     void vscode.window.showErrorMessage(
-                        'Не удалось сохранить файл.'
+                        vscode.l10n.t('Could not save the file.')
                     );
                     return;
                 }
@@ -1017,7 +1039,7 @@ async function performCompileActiveDocument(
                     output.show(false);
 
                     void vscode.window.showErrorMessage(
-                        'PascalABC.NET compiler components were not found.'
+                        vscode.l10n.t('PascalABC.NET compiler components were not found.')
                     );
                     return;
                 }
@@ -1074,7 +1096,8 @@ async function performCompileActiveDocument(
                                     return relative !== '' && !path.isAbsolute(relative) &&
                                         relative !== '..' && !relative.startsWith('..' + path.sep);
                                 }))
-                            .map(item => ({ fileName: item.uri.fsPath, text: item.getText() })));
+                            .map(item => ({ fileName: item.uri.fsPath, text: item.getText() })),
+                        getLanguage());
 
                 publishDiagnostics(response, diagnostics);
 
@@ -1089,7 +1112,7 @@ async function performCompileActiveDocument(
                     );
 
                     void vscode.window.setStatusBarMessage(
-                        '$(check) PascalABC.NET: compilation succeeded',
+                        vscode.l10n.t('$(check) PascalABC.NET: compilation succeeded'),
                         3000
                     );
 
@@ -1328,9 +1351,8 @@ async function getCompilerRuntimeError(
     }
 
     return process.platform === 'win32'
-        ? '.NET 10 runtime was not found. Install Microsoft.NETCore.App 10.x ' +
-            'or select .NET Framework 4.7.2.'
-        : '.NET 10 runtime was not found. Install Microsoft.NETCore.App 10.x.';
+        ? vscode.l10n.t('.NET 10 runtime was not found. Install Microsoft.NETCore.App 10.x or select .NET Framework 4.7.2.')
+        : vscode.l10n.t('.NET 10 runtime was not found. Install Microsoft.NETCore.App 10.x.');
 }
 
 async function waitForInitialShellPrompt(
@@ -1479,11 +1501,75 @@ function getCompilerTargetLabel(): string {
         : '.NET Framework 4.7.2';
 }
 
+type ModelLanguage = 'ru' | 'en';
+
+// Languages and regions of the CIS. The compiler ships only Russian and
+// English resources, so the automatic mode uses Russian for these locales
+// and English for everything else.
+const CIS_LANGUAGE_CODES = new Set([
+    'ru', 'uk', 'be', 'kk', 'ky', 'uz', 'tg', 'tk', 'hy', 'az', 'mo'
+]);
+const CIS_REGION_CODES = new Set([
+    'RU', 'BY', 'UA', 'KZ', 'KG', 'UZ', 'TJ', 'TM', 'AZ', 'AM', 'MD'
+]);
+
+// System locale of the machine (not the VS Code display language): LC_*
+// variables on Linux and macOS, the ICU default locale (Windows user locale)
+// elsewhere. The value is only used to choose between Russian and English.
+function getSystemLocale(): string {
+    const environmentLocale =
+        process.env['LC_ALL'] ||
+        process.env['LC_MESSAGES'] ||
+        process.env['LANG'];
+    if (environmentLocale) {
+        return environmentLocale;
+    }
+    try {
+        return Intl.DateTimeFormat().resolvedOptions().locale || '';
+    } catch {
+        return '';
+    }
+}
+
+function isCisLocale(locale: string): boolean {
+    // POSIX locales look like ru_RU.UTF-8 or sr_RS@latin; Intl returns
+    // BCP 47 tags such as ru-RU, kk-KZ or zh-Hans-CN.
+    const normalized = locale
+        .split('.')[0]
+        .split('@')[0]
+        .replace(/_/g, '-');
+    const parts = normalized.split('-');
+    const language = (parts[0] || '').toLowerCase();
+    if (CIS_LANGUAGE_CODES.has(language)) {
+        return true;
+    }
+    const region = parts.slice(1).find(part => /^[A-Za-z]{2}$/.test(part) || /^\d{3}$/.test(part));
+    return region !== undefined && CIS_REGION_CODES.has(region.toUpperCase());
+}
+
+function resolveLanguage(settingValue: string | undefined, systemLocale: string): ModelLanguage {
+    if (settingValue === 'ru' || settingValue === 'en') {
+        return settingValue;
+    }
+    // 'auto' (and any unknown value): Russian in CIS, English elsewhere.
+    return isCisLocale(systemLocale) ? 'ru' : 'en';
+}
+
+// Language of compiler messages and IntelliSense suggestions
+// (pascalabc.language). It travels with every compile request, where the
+// worker switches resources per request, and is also a startup argument of
+// the language server, so changing the setting restarts only that server.
+function getLanguage(): ModelLanguage {
+    const settingValue = vscode.workspace.getConfiguration('pascalabc')
+        .get<string>('language', 'auto');
+    return resolveLanguage(settingValue, getSystemLocale());
+}
+
 function updateCompilerStatus(status: vscode.StatusBarItem): void {
     status.text = `$(tools) PascalABC.NET: ${getCompilerTargetLabel()}`;
     status.tooltip = process.platform === 'win32'
-        ? 'Select PascalABC.NET compiler target'
-        : 'PascalABC.NET uses .NET 10 on Linux and macOS';
+        ? vscode.l10n.t('Select PascalABC.NET compiler target')
+        : vscode.l10n.t('PascalABC.NET uses .NET 10 on Linux and macOS');
     if (vscode.window.activeTextEditor?.document.languageId === 'pascalabc') {
         status.show();
     } else {
@@ -1779,9 +1865,8 @@ function startLanguageServer(
     }
 
     if (!fs.existsSync(serverPath)) {
-        const message =
-            'PascalABC.NET IntelliSense server was not found. ' +
-            'Compilation and Run remain available.';
+        const message = vscode.l10n.t(
+            'PascalABC.NET IntelliSense server was not found. Compilation and Run remain available.');
         output.error(`${message} Expected path: ${serverPath}`);
         void vscode.window.showWarningMessage(message);
         return;
@@ -1794,10 +1879,10 @@ function startLanguageServer(
         // the final segment is only a human-readable editor tab name.
         const hash = uri.path.split('/')[1];
         if (!/^[A-Fa-f0-9]{64}$/.test(hash || '')) {
-            throw new Error('Invalid PascalABC.NET metadata URI.');
+            throw new Error(vscode.l10n.t('Invalid PascalABC.NET metadata URI.'));
         }
         if (!client.isRunning()) {
-            throw new Error('PascalABC.NET Language Server is not running.');
+            throw new Error(vscode.l10n.t('PascalABC.NET Language Server is not running.'));
         }
         const cached = metadataDocuments.get(hash);
         if (cached) {
@@ -1807,7 +1892,8 @@ function startLanguageServer(
             'pascalabc/metadata', { uri: `pascalabc-metadata:///${hash}` }, token
         );
         if (!document || typeof document.Text !== 'string' || typeof document.Title !== 'string') {
-            throw new Error('Metadata is no longer available. Repeat Go to Definition from the source file.');
+            throw new Error(vscode.l10n.t(
+                'Metadata is no longer available. Repeat Go to Definition from the source file.'));
         }
         if (metadataDocuments.size >= 32) {
             metadataDocuments.delete(metadataDocuments.keys().next().value!);
@@ -1839,7 +1925,7 @@ function startLanguageServer(
         serverPath,
         '--stdio',
         '--documentation-language',
-        'ru'
+        getLanguage()
     ];
     if (fullLineActive) {
         serverArgs.push('--plugins-dir', fullline.getPluginsDir(fullLineInstallDir));
@@ -2014,10 +2100,8 @@ function startLanguageServer(
             ? error.message
             : String(error);
         output.error(`Language server failed to start: ${details}`);
-        void vscode.window.showWarningMessage(
-            'PascalABC.NET IntelliSense could not be started. ' +
-            'Compilation and Run remain available.'
-        );
+        void vscode.window.showWarningMessage(vscode.l10n.t(
+            'PascalABC.NET IntelliSense could not be started. Compilation and Run remain available.'));
     });
 }
 
@@ -2039,9 +2123,9 @@ async function setFullLineEnabled(enabled: boolean): Promise<void> {
     );
 }
 
-// The model url/revision moved out of user settings into release constants
-// (resolveModelUrl). Drop stale copies left in settings.json: an ignored
-// setting with no manifest entry shows a warning in the Settings editor.
+// The model url/revision are release constants (resolveModelUrl), not user
+// settings. Stale copies are dropped from settings.json: an ignored setting
+// with no manifest entry shows a warning in the Settings editor.
 async function clearMovedFullLineSettings(): Promise<void> {
     const configuration = vscode.workspace.getConfiguration('pascalabc');
     for (const key of ['fullLineCompletion.modelUrl', 'fullLineCompletion.modelRevision']) {
@@ -2178,9 +2262,9 @@ async function applyFullLineState(
         if (!proceed) {
             if (!installed) {
                 await setFullLineEnabled(false);
-                void vscode.window.showInformationMessage(
-                    'ИИ-дополнение строк не установлено. Повторить: палитра команд → ' +
-                    '«ИИ-дополнение — включить/выключить» или галочка в настройках.');
+                void vscode.window.showInformationMessage(vscode.l10n.t(
+                    'AI full-line completion is not installed. To retry, use the Command Palette → ' +
+                    '"AI full-line completion — install components".'));
             }
             return;
         }
@@ -2216,27 +2300,13 @@ async function applyFullLineState(
     trackModelWarmup(installDir, output);
 }
 
-// Тексты расширения сейчас по-русски (уведомления и так захардкожены), поэтому
-// и модальные тексты — тоже русские, чтобы интерфейс был консистентным.
-// Позже: честная локализация через vscode.env.language + nls-строки.
-function isRussianUi(): boolean {
-    return true;
-}
-
 async function confirmFullLineInstall(alreadyInstalled: boolean): Promise<boolean> {
-    const russian = isRussianUi();
     const acceptLabel = alreadyInstalled
-        ? (russian ? 'Переустановить' : 'Reinstall')
-        : (russian ? 'Установить' : 'Install');
+        ? vscode.l10n.t('Reinstall')
+        : vscode.l10n.t('Install');
     const message = alreadyInstalled
-        ? (russian
-            ? 'Переустановить компоненты ИИ-дополнения строк (llama.cpp и модель)?'
-            : 'Reinstall the AI full-line completion components (llama.cpp and the model)?')
-        : (russian
-            ? 'ИИ-дополнение строк требует установки компонентов: llama.cpp и модель ИИ ' +
-                '(скачивание может занять несколько гигабайт). Установить?'
-            : 'AI full-line completion needs its components installed: llama.cpp and the AI ' +
-                'model (the download may take several gigabytes). Install?');
+        ? vscode.l10n.t('Reinstall the AI full-line completion components (llama.cpp and the model)?')
+        : vscode.l10n.t('AI full-line completion requires installing components: llama.cpp and the AI model (the download may take about a gigabyte). Install?');
     // Модальное окно: обычная панель уведомлений может закрыться незамеченной,
     // и тогда установка молча не запустится. Кнопку «Отмена» не добавляем —
     // модальный диалог VS Code показывает собственную (и крестик).
@@ -2263,13 +2333,13 @@ async function installFullLineComponents(
         await vscode.window.withProgress(
             {
                 location: vscode.ProgressLocation.Notification,
-                title: 'Установка ИИ-дополнения строк (llama.cpp и модель)',
+                title: vscode.l10n.t('Installing AI full-line completion (llama.cpp and the model)'),
                 cancellable: true
             },
             async (progress, token) => {
-                progress.report({ message: 'Развёртывание плагина LSP...' });
+                progress.report({ message: vscode.l10n.t('Deploying the LSP plugin…') });
                 await fullline.deployPluginDll(context, installDir);
-                let stageMessage = 'Установка компонентов';
+                let stageMessage = vscode.l10n.t('Installing components');
                 await fullline.runSetup(
                     context,
                     dotnet,
@@ -2290,8 +2360,8 @@ async function installFullLineComponents(
                                 : undefined;
                             progress.report({
                                 message: totalMb
-                                    ? `${stageMessage}: ${receivedMb} / ${totalMb} МБ`
-                                    : `${stageMessage}: ${receivedMb} МБ`
+                                    ? vscode.l10n.t('{0}: {1} / {2} MB', stageMessage, receivedMb, totalMb)
+                                    : vscode.l10n.t('{0}: {1} MB', stageMessage, receivedMb)
                             });
                         }
                     },
@@ -2302,13 +2372,13 @@ async function installFullLineComponents(
         const message = error instanceof Error ? error.message : String(error);
         output.appendLine(`Full line completion setup failed: ${message}`);
         output.show(true);
-        void vscode.window.showErrorMessage(
-            `Не удалось установить ИИ-дополнение строк: ${message} ` +
-            'Повторить: палитра команд → «ИИ-дополнение — установить компоненты».');
+        void vscode.window.showErrorMessage(vscode.l10n.t(
+            'Could not install AI full-line completion: {0}. To retry, use the Command Palette → ' +
+            '"AI full-line completion — install components".', message));
         return false;
     }
 
-    void vscode.window.showInformationMessage('ИИ-дополнение строк установлено.');
+    void vscode.window.showInformationMessage(vscode.l10n.t('AI full-line completion installed.'));
     return true;
 }
 
@@ -2318,16 +2388,13 @@ async function removeFullLineComponents(
 ): Promise<void> {
     const installDir = fullline.getInstallDir();
     if (!fullline.isInstalled(installDir)) {
-        void vscode.window.showInformationMessage('Компоненты ИИ-дополнения не установлены.');
+        void vscode.window.showInformationMessage(vscode.l10n.t(
+            'AI full-line completion components are not installed.'));
         return;
     }
-    const russian = isRussianUi();
-    const removeLabel = russian ? 'Удалить' : 'Remove';
+    const removeLabel = vscode.l10n.t('Remove');
     const action = await vscode.window.showWarningMessage(
-        russian
-            ? 'Удалить llama.cpp и модель ИИ с диска? Каталог общий для всех хостов PascalABC.NET.'
-            : 'Remove llama.cpp and the AI model from disk? The directory is shared by all ' +
-                'PascalABC.NET hosts.',
+        vscode.l10n.t('Remove llama.cpp and the AI model from disk? The directory is shared by all PascalABC.NET hosts.'),
         { modal: true },
         removeLabel);
     if (action !== removeLabel) {
@@ -2342,14 +2409,14 @@ async function removeFullLineComponents(
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         output.appendLine(`Removing failed: ${message}`);
-        void vscode.window.showErrorMessage(
-            `Не удалось удалить компоненты: ${message} ` +
-            'Повторить: палитра команд → «ИИ-дополнение — удалить компоненты».');
+        void vscode.window.showErrorMessage(vscode.l10n.t(
+            'Could not remove the components: {0}. To retry, use the Command Palette → ' +
+            '"AI full-line completion — remove components".', message));
         startLanguageServer(context);
         return;
     }
     startLanguageServer(context);
-    void vscode.window.showInformationMessage('Компоненты ИИ-дополнения удалены.');
+    void vscode.window.showInformationMessage(vscode.l10n.t('AI full-line completion components removed.'));
 }
 
 function trackModelWarmup(installDir: string, output: vscode.OutputChannel): void {
@@ -2359,20 +2426,20 @@ function trackModelWarmup(installDir: string, output: vscode.OutputChannel): voi
     }
     const ready = fullline.waitForModelReady(installDir);
     void vscode.window.setStatusBarMessage(
-        '$(loading~spin) ИИ-модель загружается...',
+        vscode.l10n.t('$(loading~spin) AI model is loading...'),
         ready.then(warm => {
             if (warm) {
-                void vscode.window.setStatusBarMessage('$(check) ИИ-модель готова', 5000);
+                void vscode.window.setStatusBarMessage(vscode.l10n.t('$(check) AI model is ready'), 5000);
             } else {
                 output.appendLine('The model server did not become ready in time.');
                 void vscode.window.setStatusBarMessage(
-                    '$(warning) ИИ-модель не загрузилась', 8000);
+                    vscode.l10n.t('$(warning) AI model failed to load'), 8000);
             }
         }, () => {
             // The spinner must clear even if tracking failed.
             output.appendLine('Model warm-up tracking failed.');
             void vscode.window.setStatusBarMessage(
-                '$(warning) Не удалось определить готовность модели', 8000);
+                vscode.l10n.t('$(warning) Could not determine model readiness'), 8000);
         }));
 }
 
@@ -2384,11 +2451,11 @@ async function promptFullLineInstallOnStartup(
         return;
     }
 
-    const installLabel = 'Установить';
-    const laterLabel = 'Позже';
-    const neverLabel = 'Не предлагать';
+    const installLabel = vscode.l10n.t('Install');
+    const laterLabel = vscode.l10n.t('Later');
+    const neverLabel = vscode.l10n.t('Do not ask again');
     const action = await vscode.window.showInformationMessage(
-        'ИИ-дополнение строк не установлено. Установить компоненты (llama.cpp и модель ИИ)?',
+        vscode.l10n.t('AI full-line completion is not installed. Install the components (llama.cpp and the AI model)?'),
         installLabel,
         laterLabel,
         neverLabel);
@@ -2432,11 +2499,12 @@ async function checkFullLineOnStartup(
         output.appendLine(
             `Full line completion: model update available ` +
             `(installed ${config.modelUrl}, recommended ${recommendedUrl}).`);
+        const updateLabel = vscode.l10n.t('Update');
         const action = await vscode.window.showInformationMessage(
-            'ИИ-модель устарела: вышла новая версия модели.',
-            'Обновить',
-            'Позже');
-        if (action === 'Обновить') {
+            vscode.l10n.t('The AI model is outdated: a new model version is available.'),
+            updateLabel,
+            vscode.l10n.t('Later'));
+        if (action === updateLabel) {
             output.appendLine('Full line completion: model update requested.');
             await runFullLineOperation(() => applyFullLineState(context, output, { install: true }));
             output.appendLine('Full line completion: model update finished.');
@@ -2469,8 +2537,8 @@ function showFullLineStatus(output: vscode.OutputChannel): void {
     output.appendLine(
         `llama-server: ${state ? `pid ${state.pid}, port ${state.port}` : 'not running'}`);
     output.show(true);
-    void vscode.window.showInformationMessage(
-        'Статус ИИ-дополнения — в канале вывода PascalABC.NET.');
+    void vscode.window.showInformationMessage(vscode.l10n.t(
+        'AI full-line completion status is shown in the PascalABC.NET output channel.'));
 }
 
 export async function deactivate(): Promise<void> {

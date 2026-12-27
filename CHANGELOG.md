@@ -2,6 +2,20 @@
 
 All notable changes to the PascalABC.NET extension are documented in this file.
 
+## Unreleased
+
+### Added
+
+- AI full-line completion: an opt-in local model (llama.cpp + PascalABC.NET-tuned model) suggests the continuation of the current line or block as inline ghost text, accepted with `Tab`; inference stays on the machine. The feature is shipped as an LSP server plugin (`FullLineCompletionLspPlugin.dll` with its tree-sitter native runtime) bundled into the VSIX and deployed to `%LOCALAPPDATA%\PascalABC.NET\LspPlugins\FullLineCompletion`, loaded by the language server through `--plugins-dir`; the plugin starts and stops llama-server itself.
+- Full-line completion lifecycle commands (**enable/disable**, **install components**, **update components**, **remove components**, **status and diagnostics**) and settings `pascalabc.fullLineCompletion.enabled` (default `false`) and `pascalabc.fullLineCompletion.device` (default `auto`); the setting is the single source of truth for both the checkbox and the commands.
+- Component installer (bundled `FullLineCompletionSetup`) downloads llama.cpp (discrete GPU, integrated GPU or CPU build) and the pinned model into `%LOCALAPPDATA%\PascalABC.NET\llama.cpp` with a progress bar and a modal confirmation; a startup toast offers installation with **Install / Later / Do not ask again**, and the extension offers to update the model when a new recommended revision is published.
+- Inline suggestions are registered only when the feature is enabled and the plugin is installed; the suggestion range returned by the server is honored (with an empty-range fallback at the cursor), README instructions cover the feature, and built-in Copilot inline and next-edit defaults are disabled for `pascalabc` so they do not compete with the plugin.
+- The plugin is deployed before the language server starts and re-deployed when the extension updates (verified against `.bundle-manifest.json`); while components are being downloaded the language server starts without the plugin so IntelliSense stays available; the plugin build ref is pinned in `scripts/fullline-plugin.ref` (v0.0.2), and the VSIX build clones the plugin repository automatically when no local checkout is supplied.
+- Removing the components stops the language server and llama-server first, then deletes the runtime, the model and only our `LspPlugins/FullLineCompletion` folder; the `vscode:uninstall` hook removes them when the extension is uninstalled.
+- Localized the extension interface through `vscode.l10n` and manifest nls files: English strings are the default and Russian is bundled; the UI language follows the VS Code display language.
+- Added the `pascalabc.language` setting (`auto`/`ru`/`en`, default `auto`) for the language of compiler diagnostics and IntelliSense, independent of the VS Code display language; `auto` follows the system locale (Russian for CIS locales, English otherwise).
+- Compiler requests now carry the selected language; the language server receives it through `--documentation-language`.
+
 ## 0.6.1
 
 - Updated the bundled PascalABC.NET backend to 4.2.0.3983.

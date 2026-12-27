@@ -20,7 +20,7 @@ export class CompilationProgress implements vscode.Disposable {
 
     constructor(private readonly output: vscode.OutputChannel) {
         this.status.name = 'PascalABC.NET Compilation';
-        this.status.text = '$(sync~spin) PascalABC.NET: компиляция…';
+        this.status.text = vscode.l10n.t('$(sync~spin) PascalABC.NET: compiling…');
         this.timer = setTimeout(() => this.status.show(), 600);
     }
 
@@ -33,16 +33,24 @@ export class CompilationProgress implements vscode.Disposable {
         // source; ReadPCUFile is raised when the PCU reader starts reading it.
         // A failed PCU read can legitimately be followed by source compilation.
         if (event.fileName && event.state === 'BeginCompileFile') {
-            this.output.appendLine(`Компиляция исходника: ${event.fileName}`);
+            this.output.appendLine(`Compiling source: ${event.fileName}`);
         } else if (event.fileName && event.state === 'ReadPCUFile') {
-            this.output.appendLine(`Чтение PCU: ${event.fileName}`);
+            this.output.appendLine(`Reading PCU: ${event.fileName}`);
         }
         const nuget = event.state === 'NuGetRestoreProgress';
         const file = event.fileName ? path.basename(event.fileName) : '';
-        this.status.text = `$(sync~spin) PascalABC.NET: ${nuget ? 'NuGet' : 'компиляция'}${file ? ': ' + file : '…'}`;
+        if (nuget) {
+            this.status.text = file
+                ? `$(sync~spin) PascalABC.NET: NuGet: ${file}`
+                : '$(sync~spin) PascalABC.NET: NuGet…';
+        } else {
+            this.status.text = file
+                ? vscode.l10n.t('$(sync~spin) PascalABC.NET: compiling: {0}', file)
+                : vscode.l10n.t('$(sync~spin) PascalABC.NET: compiling…');
+        }
         this.status.tooltip = nuget
-            ? `NuGet: ${event.fileName || ''}; установлено: ${event.nuGetInstalledCount ?? 0}`
-            : `Строк: ${event.linesCompiled ?? 0}; ошибок: ${event.errorCount ?? 0}; предупреждений: ${event.warningCount ?? 0}`;
+            ? vscode.l10n.t('NuGet: {0}; installed: {1}', event.fileName || '', event.nuGetInstalledCount ?? 0)
+            : vscode.l10n.t('Lines: {0}; errors: {1}; warnings: {2}', event.linesCompiled ?? 0, event.errorCount ?? 0, event.warningCount ?? 0);
     }
 
     dispose(): void {

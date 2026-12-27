@@ -52,8 +52,8 @@ Compilation progress for both targets appears in the status bar after a 600 ms
 delay, including controller startup. Fast compilations do not show the progress
 indicator. Compiler messages go to Output; completion, errors and controller
 shutdown always remove the indicator. No percentage is invented for compiler stages.
-Output also reports `Компиляция исходника: <path>` when source compilation
-starts and `Чтение PCU: <path>` when a compiled unit is read. A rejected PCU
+Output also reports `Compiling source: <path>` when source compilation
+starts and `Reading PCU: <path>` when a compiled unit is read. A rejected PCU
 may be followed by source compilation; reading is not reported as successful loading.
 
 **Compile Current File** saves the main program, starts the selected controller lazily, and sends a snapshot of all open file-backed `.pas` documents. Both targets compile dependencies using their current editor text without saving neighbouring modules. Untitled modules must first be saved to establish their paths. Returned compiler diagnostics are published in VS Code.
@@ -63,6 +63,19 @@ may be followed by source compilation; reading is not reported as successful loa
 Generated executables and their companion files are placed in a shared `output` directory in the extension's VS Code storage instead of beside the Pascal source. Programs still run with the source directory as their working directory, so relative paths such as `ReadAllText('input.txt')` continue to resolve next to the `.pas` file. Use **PascalABC.NET: Open Compilation Output Folder** to open this directory.
 
 **Restart Compiler** stops the current controller and its worker, clears compiler diagnostics, and leaves the next compilation to start a fresh controller lazily. Closing VS Code also disposes the controller and language client.
+
+## Language
+
+The interface language follows the VS Code display language (English and
+Russian are available).
+
+The compiler and IntelliSense language is configured separately from the
+VS Code display language:
+
+- `pascalabc.language` (`auto`, `ru` or `en`, default `auto`) — language of
+  compiler diagnostics and messages, IntelliSense descriptions, signatures and
+  help. `auto` follows the system locale: Russian for CIS locales, English
+  otherwise.
 
 ## Getting Started
 
@@ -121,7 +134,7 @@ Settings:
 
 - `pascalabc.fullLineCompletion.enabled` (default `false`) — show AI
   suggestions. Turning it on for the first time offers to install the
-  components (llama.cpp and the model, several gigabytes) in a confirmation
+  components (llama.cpp and the model, about a gigabyte) in a confirmation
   dialog, then downloads them with a progress bar. The Command Palette
   commands below write the same setting and behave identically.
 - `pascalabc.fullLineCompletion.device` (default `auto`) — device selection
@@ -137,7 +150,7 @@ model, so no reinstall is needed after updating. The model is versioned independ
 a new recommended model is published, the extension offers to update it at
 startup (updates never happen silently).
 
-Removal: **PascalABC.NET: ИИ-дополнение — удалить компоненты** removes the
+Removal: **PascalABC.NET: AI full-line completion — remove components** removes the
 runtime and the model — note the directory is shared by all PascalABC.NET
 hosts on the machine. Uninstalling the extension removes the components on the
 next VS Code start; this hook runs only for uninstalls from the VS Code UI
@@ -255,11 +268,11 @@ code --install-extension .\multitarget-pascalabc-net-0.6.1.vsix
 | PascalABC.NET: Open Compilation Output Folder | — |
 | PascalABC.NET: Restart Compiler | — |
 | PascalABC.NET: Select Compiler Target | — |
-| PascalABC.NET: ИИ-дополнение — включить/выключить | — |
-| PascalABC.NET: ИИ-дополнение — установить компоненты | — |
-| PascalABC.NET: ИИ-дополнение — обновить компоненты | — |
-| PascalABC.NET: ИИ-дополнение — удалить компоненты | — |
-| PascalABC.NET: ИИ-дополнение — статус и диагностика | — |
+| PascalABC.NET: AI full-line completion — enable/disable | — |
+| PascalABC.NET: AI full-line completion — install components | — |
+| PascalABC.NET: AI full-line completion — update components | — |
+| PascalABC.NET: AI full-line completion — remove components | — |
+| PascalABC.NET: AI full-line completion — status and diagnostics | — |
 
 The keyboard shortcuts are active only for files with the `pascalabc` language identifier.
 

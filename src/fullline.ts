@@ -516,7 +516,7 @@ export async function runSetup(
         child.on('error', error => settle(error));
         child.on('exit', code => {
             if (cancelled) {
-                settle(new Error('Установка отменена.'));
+                settle(new Error(vscode.l10n.t('Installation cancelled.')));
             } else if (code !== 0) {
                 settle(new Error(`Setup exited with code ${String(code)}.`));
             } else {
@@ -561,9 +561,9 @@ export async function waitForModelReady(
             if (await isHealthReady(state.port)) {
                 return true;
             }
-            onMessage?.(`ИИ-модель загружается (llama-server, порт ${state.port})...`);
+            onMessage?.(vscode.l10n.t('AI model is loading (llama-server, port {0})…', state.port));
         } else {
-            onMessage?.('ИИ-модель загружается (llama-server запускается)...');
+            onMessage?.(vscode.l10n.t('AI model is loading (llama-server is starting)…'));
         }
         await delay(1000);
     }

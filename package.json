@@ -1,6 +1,6 @@
 {
   "name": "multitarget-pascalabc-net",
-  "displayName": "Multitarget PascalABC.NET",
+  "displayName": "PascalABC.NET",
   "description": "PascalABC.NET language support, IntelliSense, compilation, and execution for Visual Studio Code by the PascalABC.NET Team",
   "version": "0.6.1",
   "publisher": "pascalabcnet",
@@ -31,6 +31,7 @@
     "IntelliSense"
   ],
   "main": "./out/extension.js",
+  "l10n": "./l10n",
   "contributes": {
     "configurationDefaults": {
       "[pascalabc]": {
@@ -216,19 +217,19 @@
     "commands": [
       {
         "command": "pascalabc.nugetSearch",
-        "title": "PascalABC.NET: NuGet — Найти и добавить пакет"
+        "title": "%command.nugetSearch.title%"
       },
       {
         "command": "pascalabc.nugetVersions",
-        "title": "PascalABC.NET: NuGet — Выбрать версию пакета"
+        "title": "%command.nugetVersions.title%"
       },
       {
         "command": "pascalabc.nugetRestore",
-        "title": "PascalABC.NET: NuGet — Восстановить пакеты"
+        "title": "%command.nugetRestore.title%"
       },
       {
         "command": "pascalabc.compileCurrentFile",
-        "title": "PascalABC.NET: Compile Current File",
+        "title": "%command.compileCurrentFile.title%",
         "icon": {
           "light": "./images/compile-light.svg",
           "dark": "./images/compile-dark.svg"
@@ -236,7 +237,7 @@
       },
       {
         "command": "pascalabc.compileAndRun",
-        "title": "PascalABC.NET: Compile and Run",
+        "title": "%command.compileAndRun.title%",
         "icon": {
           "light": "./images/run-light.svg",
           "dark": "./images/run-dark.svg"
@@ -244,54 +245,54 @@
       },
       {
         "command": "pascalabc.showOutput",
-        "title": "PascalABC.NET: Show Output"
+        "title": "%command.showOutput.title%"
       },
       {
         "command": "pascalabc.openOutputFolder",
-        "title": "PascalABC.NET: Open Compilation Output Folder"
+        "title": "%command.openOutputFolder.title%"
       },
       {
         "command": "pascalabc.restartCompiler",
-        "title": "PascalABC.NET: Restart Compiler"
+        "title": "%command.restartCompiler.title%"
       },
       {
         "command": "pascalabc.selectCompilerTarget",
-        "title": "PascalABC.NET: Select Compiler Target"
+        "title": "%command.selectCompilerTarget.title%"
       },
       {
         "command": "pascalabc.newFile",
-        "title": "PascalABC.NET File",
+        "title": "%command.newFile.title%",
         "icon": "$(new-file)"
       },
       {
         "command": "pascalabc.openFile",
-        "title": "PascalABC.NET: Open File",
+        "title": "%command.openFile.title%",
         "icon": "$(folder-opened)"
       },
       {
         "command": "pascalabc.saveFile",
-        "title": "PascalABC.NET: Save File",
+        "title": "%command.saveFile.title%",
         "icon": "$(save)"
       },
       {
         "command": "pascalabc.fullLineCompletion.toggle",
-        "title": "PascalABC.NET: ИИ-дополнение — включить/выключить"
+        "title": "%command.fullLineCompletion.toggle.title%"
       },
       {
         "command": "pascalabc.fullLineCompletion.install",
-        "title": "PascalABC.NET: ИИ-дополнение — установить компоненты"
+        "title": "%command.fullLineCompletion.install.title%"
       },
       {
         "command": "pascalabc.fullLineCompletion.update",
-        "title": "PascalABC.NET: ИИ-дополнение — обновить компоненты"
+        "title": "%command.fullLineCompletion.update.title%"
       },
       {
         "command": "pascalabc.fullLineCompletion.remove",
-        "title": "PascalABC.NET: ИИ-дополнение — удалить компоненты"
+        "title": "%command.fullLineCompletion.remove.title%"
       },
       {
         "command": "pascalabc.fullLineCompletion.status",
-        "title": "PascalABC.NET: ИИ-дополнение — статус и диагностика"
+        "title": "%command.fullLineCompletion.status.title%"
       }
     ],
     "keybindings": [
@@ -347,48 +348,78 @@
         }
       ]
     },
-    "configuration": {
-      "title": "PascalABC.NET",
-      "properties": {
-        "pascalabc.compilerTarget": {
-          "type": "string",
-          "enum": [
-            "net-framework",
-            "net10"
-          ],
-          "enumDescriptions": [
-            ".NET Framework 4.7.2 (classic PascalABC.NET runtime; Windows only)",
-            ".NET 10 (modern runtime; compiled programs run through dotnet)"
-          ],
-          "default": "net-framework",
-          "description": "Compiler runtime used for compilation and execution. On Linux and macOS, .NET 10 is always used."
-        },
-        "pascalabc.fullLineCompletion.enabled": {
-          "type": "boolean",
-          "default": false,
-          "description": "Show AI full-line completion suggestions (inline ghost text). Enabling installs the full line completion components (llama.cpp + model) on first use."
-        },
-        "pascalabc.fullLineCompletion.device": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "cpu",
-            "vulkan",
-            "cuda",
-            "metal"
-          ],
-          "enumDescriptions": [
-            "Discrete GPU > integrated GPU > CPU (GPUs use the Vulkan build)",
-            "CPU build of llama.cpp",
-            "Force the Vulkan build (any GPU)",
-            "Force the CUDA build (NVIDIA, opt-in)",
-            "Metal build (macOS)"
-          ],
-          "default": "auto",
-          "description": "Device class used when installing llama.cpp. Applied on the next install/update of the components."
+    "configuration": [
+      {
+        "title": "%configuration.general.title%",
+        "order": 1,
+        "properties": {
+          "pascalabc.language": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "ru",
+              "en"
+            ],
+            "enumDescriptions": [
+              "%configuration.language.enumDescriptions.auto%",
+              "%configuration.language.enumDescriptions.ru%",
+              "%configuration.language.enumDescriptions.en%"
+            ],
+            "default": "auto",
+            "description": "%configuration.language.description%"
+          }
+        }
+      },
+      {
+        "title": "%configuration.compiler.title%",
+        "order": 2,
+        "properties": {
+          "pascalabc.compilerTarget": {
+            "type": "string",
+            "enum": [
+              "net-framework",
+              "net10"
+            ],
+            "enumDescriptions": [
+              "%configuration.compilerTarget.enumDescriptions.netFramework%",
+              "%configuration.compilerTarget.enumDescriptions.net10%"
+            ],
+            "default": "net-framework",
+            "description": "%configuration.compilerTarget.description%"
+          }
+        }
+      },
+      {
+        "title": "%configuration.fullLineCompletion.title%",
+        "order": 3,
+        "properties": {
+          "pascalabc.fullLineCompletion.enabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "%configuration.fullLineCompletion.enabled.description%"
+          },
+          "pascalabc.fullLineCompletion.device": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "cpu",
+              "vulkan",
+              "cuda",
+              "metal"
+            ],
+            "enumDescriptions": [
+              "%configuration.fullLineCompletion.device.enumDescriptions.auto%",
+              "%configuration.fullLineCompletion.device.enumDescriptions.cpu%",
+              "%configuration.fullLineCompletion.device.enumDescriptions.vulkan%",
+              "%configuration.fullLineCompletion.device.enumDescriptions.cuda%",
+              "%configuration.fullLineCompletion.device.enumDescriptions.metal%"
+            ],
+            "default": "auto",
+            "description": "%configuration.fullLineCompletion.device.description%"
+          }
         }
       }
-    }
+    ]
   },
   "scripts": {
     "compile": "tsc -p ./",

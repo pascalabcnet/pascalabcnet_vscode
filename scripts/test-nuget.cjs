@@ -66,6 +66,7 @@ class WorkspaceEdit {
   replace(uri, range, value) {this.value=value;this.start=range.start;this.end=range.end;}
 }
 const fake = {
+  l10n:{t:(s,...a)=>s.replace(/\{(\d+)\}/g,(_,i)=>String(a[Number(i)]))},
   Position, Range, WorkspaceEdit, EndOfLine:{CRLF:2}, StatusBarAlignment:{Left:1}, ProgressLocation:{Notification:15}, CancellationError:class extends Error {},
   Uri:{parse:()=>uri},
   window:{activeTextEditor:{document}, createOutputChannel:()=>({appendLine:()=>{},...disposable}),
@@ -93,7 +94,7 @@ async function main() {
   assert.equal((text.match(/\{\$package/g)||[]).length,1,'Updating a version must not duplicate its directive.');
   await commands.get('pascalabc.nugetRestore')();
   assert.equal(errors.length,0,JSON.stringify(errors));
-  assert.ok(messages.includes('Пакеты NuGet восстановлены.'),JSON.stringify(messages));
+  assert.ok(messages.includes('NuGet packages restored.'),JSON.stringify(messages));
   assert.ok(stages.includes('begin') && stages.includes('end'),JSON.stringify(stages));
   assert.ok(progress.length);
   cancelNext=true;
