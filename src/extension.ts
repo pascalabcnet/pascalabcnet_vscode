@@ -2107,10 +2107,50 @@ function startLanguageServer(
 
 // ---- AI full-line completion lifecycle ------------------------------------
 
-function runFullLineOperation<T>(operation: () => Promise<T>): Promise<T> {
+function logFullLine(output: vscode.OutputChannel, message: string): void {
+    output.appendLine(`[full-line] ${message}`);
+}
+
+function formatErrorDetails(error: unknown): string {
+    if (error instanceof Error) {
+        return error.stack ?? `${error.name}: ${error.message}`;
+    }
+    return String(error);
+}
+
+// Label of the operation currently holding the serialization chain. While it
+// waits for the user (a modal dialog or an unanswered notification), every
+// follow-up command sits in the queue; the log makes that visible.
+let fullLineActiveOperationLabel: string | undefined;
+
+function runFullLineOperation<T>(
+    output: vscode.OutputChannel,
+    label: string,
+    operation: () => Promise<T>
+): Promise<T> {
     // Serializes lifecycle operations (install/update/remove/restart) so a
     // checkbox flip and a palette command can never run setup concurrently.
-    const result = fullLineOperation.then(operation, operation);
+    if (fullLineActiveOperationLabel !== undefined) {
+        logFullLine(output,
+            `${label}: queued behind "${fullLineActiveOperationLabel}", waiting for it to finish`);
+    } else {
+        logFullLine(output, `${label}: scheduled`);
+    }
+    const run = async (): Promise<T> => {
+        fullLineActiveOperationLabel = label;
+        logFullLine(output, `${label}: started`);
+        try {
+            const value = await operation();
+            logFullLine(output, `${label}: finished`);
+            return value;
+        } catch (error) {
+            logFullLine(output, `${label}: failed: ${formatErrorDetails(error)}`);
+            throw error;
+        } finally {
+            fullLineActiveOperationLabel = undefined;
+        }
+    };
+    const result = fullLineOperation.then(run, run);
     fullLineOperation = result.then(() => undefined, () => undefined);
     return result;
 }
@@ -2149,17 +2189,19 @@ async function deployFullLinePluginBeforeServerStart(
     }
     const installDir = fullline.getInstallDir();
     if (!fullline.isInstalled(installDir)) {
+        logFullLine(output, 'pre-start plugin deploy skipped: components are not installed');
         return;
     }
     if (!fullline.isPluginDeployNeeded(context, installDir)) {
         return;
     }
+    logFullLine(output, 'deploying bundled plugin before language server start');
     try {
         await fullline.deployPluginDll(context, installDir);
         output.appendLine('Full line completion plugin updated before language server start.');
     } catch (error) {
         // checkFullLineOnStartup retries the deploy with the server stopped.
-        output.appendLine(`Plugin redeploy before startup skipped: ${String(error)}`);
+        output.appendLine(`Plugin redeploy before startup skipped: ${formatErrorDetails(error)}`);
     }
 }
 
@@ -2191,27 +2233,51 @@ async function restartLanguageServer(context: vscode.ExtensionContext): Promise<
     startLanguageServer(context);
 }
 
+function describeFullLineState(): string {
+    const installDir = fullline.getInstallDir();
+    const settings = fullline.getFullLineSettings();
+    const pluginPath = fullline.getPluginDeployPath(installDir);
+    return `enabled=${settings.enabled}, installed=${fullline.isInstalled(installDir)}, ` +
+        `installDir=${installDir}, pluginPath=${pluginPath}, ` +
+        `pluginFileExists=${fs.existsSync(pluginPath)}`;
+}
+
 function registerFullLineCompletion(
     context: vscode.ExtensionContext,
     output: vscode.OutputChannel
 ): void {
-    const applyState = (options: { install?: boolean; enable?: boolean } = {}) =>
-        runFullLineOperation(() => applyFullLineState(context, output, options));
+    const applyState = (label: string, options: { install?: boolean; enable?: boolean } = {}) =>
+        runFullLineOperation(output, label, () => applyFullLineState(context, output, options));
+
+    // Every command boundary reports the invocation and anything it throws
+    // into the language server output channel: a command that silently fails
+    // on a user machine leaves nothing else to diagnose from.
+    const runCommand = (label: string, command: () => Promise<void>) => async () => {
+        logFullLine(output, `${label}: command invoked (${describeFullLineState()})`);
+        try {
+            await command();
+        } catch (error) {
+            logFullLine(output, `${label}: command failed: ${formatErrorDetails(error)}`);
+            output.show(true);
+        }
+    };
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('pascalabc.fullLineCompletion.toggle', async () => {
-            await setFullLineEnabled(!fullline.getFullLineSettings().enabled);
-        }),
+        vscode.commands.registerCommand('pascalabc.fullLineCompletion.toggle',
+            runCommand('toggle', async () => {
+                await setFullLineEnabled(!fullline.getFullLineSettings().enabled);
+            })),
         // «Установить компоненты» всегда ведёт через установку/переустановку
         // (с подтверждением) и включает фичу — какова бы ни была галочка.
-        vscode.commands.registerCommand('pascalabc.fullLineCompletion.install', () =>
-            applyState({ install: true, enable: true })),
-        vscode.commands.registerCommand('pascalabc.fullLineCompletion.update', () =>
-            applyState({ install: true, enable: true })),
-        vscode.commands.registerCommand('pascalabc.fullLineCompletion.remove', () =>
-            runFullLineOperation(() => removeFullLineComponents(context, output))),
-        vscode.commands.registerCommand('pascalabc.fullLineCompletion.status', () =>
-            showFullLineStatus(output)),
+        vscode.commands.registerCommand('pascalabc.fullLineCompletion.install',
+            runCommand('install', () => applyState('install', { install: true, enable: true }))),
+        vscode.commands.registerCommand('pascalabc.fullLineCompletion.update',
+            runCommand('update', () => applyState('update', { install: true, enable: true }))),
+        vscode.commands.registerCommand('pascalabc.fullLineCompletion.remove',
+            runCommand('remove', () => runFullLineOperation(output, 'remove',
+                () => removeFullLineComponents(context, output)))),
+        vscode.commands.registerCommand('pascalabc.fullLineCompletion.status',
+            runCommand('status', async () => showFullLineStatus(output))),
         // The setting is the single source of truth: the checkbox and the
         // palette commands both write it, and side effects happen only here.
         vscode.workspace.onDidChangeConfiguration(event => {
@@ -2221,11 +2287,12 @@ function registerFullLineCompletion(
             if (suppressConfigApply) {
                 return;
             }
-            void applyState();
+            void applyState('setting-changed').catch(() => undefined);
         })
     );
 
-    void runFullLineOperation(() => checkFullLineOnStartup(context, output));
+    void runFullLineOperation(output, 'startup-check',
+        () => checkFullLineOnStartup(context, output)).catch(() => undefined);
 }
 
 async function applyFullLineState(
@@ -2233,6 +2300,9 @@ async function applyFullLineState(
     output: vscode.OutputChannel,
     options: { install?: boolean; enable?: boolean; skipConfirm?: boolean }
 ): Promise<void> {
+    logFullLine(output, `applyFullLineState: start (install=${options.install === true}, ` +
+        `enable=${options.enable === true}, skipConfirm=${options.skipConfirm === true}, ` +
+        `${describeFullLineState()})`);
     if (options.enable && !fullline.getFullLineSettings().enabled) {
         // «Установить/обновить» включает фичу сама; слушатель настройки на этот
         // момент не должен запускать собственный цикл применения.
@@ -2248,7 +2318,9 @@ async function applyFullLineState(
 
     if (!settings.enabled) {
         output.appendLine('AI full-line completion is disabled.');
+        logFullLine(output, 'applyFullLineState: feature disabled');
         if (languageClient?.isRunning()) {
+            logFullLine(output, 'applyFullLineState: restarting language server without the plugin');
             // Dropping --plugins-dir unloads the plugin; its llama-server dies
             // with the old language server process.
             await restartLanguageServer(context);
@@ -2257,10 +2329,16 @@ async function applyFullLineState(
     }
 
     let installed = fullline.isInstalled(installDir);
+    logFullLine(output, `applyFullLineState: installed=${installed}, installRequested=${options.install === true}`);
     if (!installed || options.install) {
-        const proceed = options.skipConfirm === true || await confirmFullLineInstall(installed);
+        const proceed = options.skipConfirm === true
+            ? true
+            : await confirmFullLineInstall(output, installed);
+        logFullLine(output, `applyFullLineState: confirmation ${proceed ? 'accepted' : 'declined'}` +
+            (options.skipConfirm === true ? ' (skipped)' : ''));
         if (!proceed) {
             if (!installed) {
+                logFullLine(output, 'applyFullLineState: declining leaves the feature disabled');
                 await setFullLineEnabled(false);
                 void vscode.window.showInformationMessage(vscode.l10n.t(
                     'AI full-line completion is not installed. To retry, use the Command Palette → ' +
@@ -2271,15 +2349,20 @@ async function applyFullLineState(
         // Setup переизвлекает файлы llama.cpp и перекладывает dll — оба заняты
         // работающим сервером и его плагином, сначала остановим их.
         // Нужно, когда обновляем/переустанавливаем компоненты
+        logFullLine(output, 'applyFullLineState: stopping language server and llama-server before setup');
         await stopLanguageServer(context);
         await fullline.stopLlamaServer(installDir);
+        logFullLine(output, 'applyFullLineState: llama-server stopped');
         // Пока setup скачивает llama.cpp и модель, IntelliSense должен
         // продолжать работать: поднимаем сервер без плагина, а нормальный
         // запуск с плагином делаем после завершения установки.
         startLanguageServer(context, { suspendFullLine: true });
+        logFullLine(output, 'applyFullLineState: language server restarted without the plugin while setup runs');
         installed = await installFullLineComponents(context, output);
+        logFullLine(output, `applyFullLineState: install components result=${installed}`);
         if (!installed) {
             // если плагин работал ранее, то нужно сделать откат перезапуском
+            logFullLine(output, 'applyFullLineState: rolling back by restarting the language server');
             await restartLanguageServer(context);
             return;
         }
@@ -2289,18 +2372,24 @@ async function applyFullLineState(
             // plugin in sync with the bundled one. Stop the language server
             // first: on Windows the loaded plugin dll and tree-sitter native
             // libraries stay locked until the host process exits.
+            logFullLine(output, 'applyFullLineState: components installed, redeploying bundled plugin');
             await stopLanguageServer(context);
             await fullline.deployPluginDll(context, installDir);
+            logFullLine(output, 'applyFullLineState: bundled plugin redeployed');
         } catch (error) {
-            output.appendLine(`Plugin redeploy skipped: ${String(error)}`);
+            output.appendLine(`Plugin redeploy skipped: ${formatErrorDetails(error)}`);
         }
     }
 
+    logFullLine(output, 'applyFullLineState: restarting language server');
     await restartLanguageServer(context);
     trackModelWarmup(installDir, output);
 }
 
-async function confirmFullLineInstall(alreadyInstalled: boolean): Promise<boolean> {
+async function confirmFullLineInstall(
+    output: vscode.OutputChannel,
+    alreadyInstalled: boolean
+): Promise<boolean> {
     const acceptLabel = alreadyInstalled
         ? vscode.l10n.t('Reinstall')
         : vscode.l10n.t('Install');
@@ -2310,10 +2399,12 @@ async function confirmFullLineInstall(alreadyInstalled: boolean): Promise<boolea
     // Модальное окно: обычная панель уведомлений может закрыться незамеченной,
     // и тогда установка молча не запустится. Кнопку «Отмена» не добавляем —
     // модальный диалог VS Code показывает собственную (и крестик).
+    logFullLine(output, `confirmFullLineInstall: showing modal dialog (alreadyInstalled=${alreadyInstalled})`);
     const action = await vscode.window.showWarningMessage(
         message,
         { modal: true },
         acceptLabel);
+    logFullLine(output, `confirmFullLineInstall: dialog closed, action=${action ?? '(dismissed)'}`);
     return action === acceptLabel;
 }
 
@@ -2329,6 +2420,8 @@ async function installFullLineComponents(
     const modelUrl = fullline.resolveModelUrl();
 
     const dotnet = resolveDotnetExecutable();
+    logFullLine(output, `installFullLineComponents: starting (dotnet=${dotnet}, modelUrl=${modelUrl}, ` +
+        `device=${settings.device}, installDir=${installDir})`);
     try {
         await vscode.window.withProgress(
             {
@@ -2338,7 +2431,9 @@ async function installFullLineComponents(
             },
             async (progress, token) => {
                 progress.report({ message: vscode.l10n.t('Deploying the LSP plugin…') });
+                logFullLine(output, 'installFullLineComponents: deploying bundled LSP plugin');
                 await fullline.deployPluginDll(context, installDir);
+                logFullLine(output, 'installFullLineComponents: plugin deployed, running setup tool');
                 let stageMessage = vscode.l10n.t('Installing components');
                 await fullline.runSetup(
                     context,
@@ -2352,6 +2447,7 @@ async function installFullLineComponents(
                     event => {
                         if (event.event === 'stage' && event.message) {
                             stageMessage = event.message;
+                            logFullLine(output, `installFullLineComponents: setup stage: ${event.message}`);
                             progress.report({ message: event.message });
                         } else if (event.event === 'progress') {
                             const receivedMb = Math.floor((event.received ?? 0) / (1 << 20));
@@ -2367,9 +2463,11 @@ async function installFullLineComponents(
                     },
                     output,
                     token);
+                logFullLine(output, 'installFullLineComponents: setup tool finished');
             });
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        logFullLine(output, `installFullLineComponents: failed: ${formatErrorDetails(error)}`);
         output.appendLine(`Full line completion setup failed: ${message}`);
         output.show(true);
         void vscode.window.showErrorMessage(vscode.l10n.t(
@@ -2448,18 +2546,25 @@ async function promptFullLineInstallOnStartup(
     output: vscode.OutputChannel
 ): Promise<void> {
     if (context.globalState.get<boolean>(FULL_LINE_INSTALL_PROMPT_DISABLED_KEY) === true) {
+        logFullLine(output, 'promptFullLineInstallOnStartup: prompt disabled by user earlier, skipping');
         return;
     }
 
     const installLabel = vscode.l10n.t('Install');
     const laterLabel = vscode.l10n.t('Later');
     const neverLabel = vscode.l10n.t('Do not ask again');
+    // The notification is awaited inside the serialized operation chain: until
+    // it is answered, every other full-line command stays queued.
+    logFullLine(output, 'promptFullLineInstallOnStartup: showing startup notification, ' +
+        'waiting for an answer (full-line operations are queued meanwhile)');
     const action = await vscode.window.showInformationMessage(
         vscode.l10n.t('AI full-line completion is not installed. Install the components (llama.cpp and the AI model)?'),
         installLabel,
         laterLabel,
         neverLabel);
+    logFullLine(output, `promptFullLineInstallOnStartup: notification answered with ${action ?? '(dismissed)'}`);
     if (action === installLabel) {
+        logFullLine(output, 'promptFullLineInstallOnStartup: running install from the notification');
         await applyFullLineState(context, output, {
             install: true,
             enable: true,
@@ -2472,6 +2577,7 @@ async function promptFullLineInstallOnStartup(
         output.appendLine('Full line completion install prompt disabled by user.');
     }
     if (fullline.getFullLineSettings().enabled) {
+        logFullLine(output, 'promptFullLineInstallOnStartup: disabling the feature after a declined prompt');
         await setFullLineEnabled(false);
     }
 }
@@ -2481,14 +2587,17 @@ async function checkFullLineOnStartup(
     output: vscode.OutputChannel
 ): Promise<void> {
     const installDir = fullline.getInstallDir();
+    logFullLine(output, `checkFullLineOnStartup: ${describeFullLineState()}`);
 
     if (!fullline.isInstalled(installDir)) {
+        logFullLine(output, 'checkFullLineOnStartup: components are not installed, prompting');
         await promptFullLineInstallOnStartup(context, output);
         return;
     }
 
     const settings = fullline.getFullLineSettings();
     if (!settings.enabled) {
+        logFullLine(output, 'checkFullLineOnStartup: feature disabled, nothing to do');
         return;
     }
 
@@ -2500,13 +2609,17 @@ async function checkFullLineOnStartup(
             `Full line completion: model update available ` +
             `(installed ${config.modelUrl}, recommended ${recommendedUrl}).`);
         const updateLabel = vscode.l10n.t('Update');
+        logFullLine(output, 'checkFullLineOnStartup: showing model update notification, ' +
+            'waiting for an answer (full-line operations are queued meanwhile)');
         const action = await vscode.window.showInformationMessage(
             vscode.l10n.t('The AI model is outdated: a new model version is available.'),
             updateLabel,
             vscode.l10n.t('Later'));
+        logFullLine(output, `checkFullLineOnStartup: model update notification answered with ${action ?? '(dismissed)'}`);
         if (action === updateLabel) {
             output.appendLine('Full line completion: model update requested.');
-            await runFullLineOperation(() => applyFullLineState(context, output, { install: true }));
+            await runFullLineOperation(output, 'model-update',
+                () => applyFullLineState(context, output, { install: true }));
             output.appendLine('Full line completion: model update finished.');
         } else {
             output.appendLine('Full line completion: model update postponed.');
